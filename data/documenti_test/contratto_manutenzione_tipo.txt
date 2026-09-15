@@ -1,0 +1,44 @@
+CONTRATTO TIPO DI MANUTENZIONE PROGRAMMATA
+ROSSI IMPIANTI SRL - Modello CM-2026
+
+ART. 1 - OGGETTO
+Il presente contratto ha per oggetto la manutenzione preventiva e correttiva
+degli impianti elettrici installati presso la sede del Committente, come
+individuati nell'allegato tecnico A.
+
+ART. 2 - PRESTAZIONI INCLUSE
+Sono comprese nel canone annuo:
+- Due visite di manutenzione preventiva programmata all'anno
+- Verifica strumentale degli interruttori differenziali
+- Misura della resistenza di terra con rilascio di verbale
+- Termografia del quadro elettrico principale
+- Aggiornamento della documentazione di impianto
+- Assistenza telefonica illimitata in orario di ufficio
+
+ART. 3 - PRESTAZIONI ESCLUSE
+Non sono compresi nel canone e verranno fatturati a consuntivo:
+- I materiali di ricambio, salvo quelli di minuta consumazione
+- Gli interventi resi necessari da uso improprio o manomissione
+- Gli adeguamenti normativi richiesti da nuove disposizioni di legge
+- Gli interventi di ampliamento o modifica dell'impianto esistente
+
+ART. 4 - TEMPI DI INTERVENTO
+In caso di guasto bloccante il fornitore garantisce l'intervento on-site
+entro 8 ore lavorative dalla segnalazione.
+Per guasti non bloccanti il termine è di 3 giorni lavorativi.
+Il mancato rispetto dei tempi comporta una penale pari al 5% del canone
+trimestrale per ogni giorno di ritardo.
+
+ART. 5 - CANONE E PAGAMENTO
+Il canone annuo è determinato in base alla potenza installata:
+- Fino a 30 kW: 1.400,00 EUR/anno
+- Da 30 a 100 kW: 2.900,00 EUR/anno
+- Oltre 100 kW: preventivo dedicato
+
+Il canone è fatturato in due rate semestrali anticipate.
+Il pagamento avviene tramite bonifico bancario a 30 giorni data fattura.
+
+ART. 6 - DURATA E RINNOVO
+Il contratto ha durata di 24 mesi dalla data di sottoscrizione.
+Si rinnova tacitamente per uguale periodo salvo disdetta da comunicarsi
+a mezzo PEC con preavviso di almeno 90 giorni rispetto alla scadenza.

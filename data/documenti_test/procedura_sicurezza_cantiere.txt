@@ -1,0 +1,38 @@
+PROCEDURA OPERATIVA PS-07 - ACCESSO E SICUREZZA IN CANTIERE
+ROSSI IMPIANTI SRL
+Emissione: 10/03/2026 - Sostituisce la revisione del 04/2024
+
+1. SCOPO
+La presente procedura definisce le modalità di accesso del personale ai cantieri
+gestiti dalla società e i dispositivi di protezione individuale obbligatori.
+
+2. DISPOSITIVI DI PROTEZIONE INDIVIDUALE (DPI)
+
+Sono obbligatori per tutto il personale operativo:
+- Elmetto di protezione conforme EN 397
+- Calzature antinfortunistiche categoria S3
+- Guanti isolanti classe 0 (1000V) per lavori su impianti in tensione
+- Occhiali di protezione durante le operazioni di taglio e foratura
+- Imbracatura anticaduta per lavori oltre i 2 metri di altezza
+
+I DPI vengono forniti dall'azienda e sostituiti gratuitamente in caso di usura.
+La mancata adozione dei DPI comporta l'allontanamento immediato dal cantiere.
+
+3. LAVORI SOTTO TENSIONE
+I lavori su impianti in tensione possono essere eseguiti esclusivamente da
+personale PES o PAV secondo la norma CEI 11-27, previa autorizzazione scritta
+del preposto. È vietato operare da soli: è richiesta sempre la presenza di un
+secondo operatore formato al primo soccorso.
+
+4. GESTIONE EMERGENZE
+Il numero del referente sicurezza aziendale è attivo 24 ore su 24.
+In caso di infortunio deve essere compilato il modulo MOD-SIC-12 entro 24 ore
+dall'accaduto e trasmesso all'ufficio del personale.
+Le cassette di primo soccorso devono essere verificate mensilmente dal preposto
+di cantiere, che ne registra il controllo sul registro RG-05.
+
+5. FORMAZIONE
+Ogni operatore deve completare 16 ore di formazione generale e specifica prima
+del primo accesso in cantiere. L'aggiornamento quinquennale è di 6 ore.
+La formazione per lavori elettrici PES/PAV ha durata di 16 ore con aggiornamento
+ogni 5 anni.

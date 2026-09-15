@@ -1,0 +1,19 @@
+# Client per parlare con Qdrant via HTTP
+qdrant-client==1.19.0
+
+# Carica ed esegue i modelli di embedding (scarica in automatico da HuggingFace)
+sentence-transformers==5.1.0
+
+# Estrazione testo da PDF (PyMuPDF: veloce e conserva il layout)
+pymupdf==1.26.3
+
+# Client per API OpenAI-compatible: parla con llama.cpp in locale
+# (e con vLLM, e con OpenAI stesso: cambia solo base_url)
+openai==2.9.0
+
+# Backend HTTP: FastAPI definisce le rotte, uvicorn e' il server che le serve
+fastapi==0.122.0
+uvicorn[standard]==0.41.0
+
+# Legge la configurazione dal file .env (modelli, soglie, hardware)
+python-dotenv==1.2.1

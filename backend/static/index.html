@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assistente documentale</title>
+<style>
+  :root {
+    --sfondo: #faf9f7;  --carta: #fff;     --bordo: #e4ded6;
+    --testo: #24211d;   --tenue: #6f6860;  --accento: #a35a32;
+    --utente: #efe9e1;  --ok: #3f7d68;     --ko: #b5543e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; display: flex; flex-direction: column;
+    font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--sfondo); color: var(--testo);
+  }
+  header {
+    padding: 14px 22px; background: var(--carta);
+    border-bottom: 1px solid var(--bordo);
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  #stato { font-size: 12px; color: var(--tenue); margin-left: auto;
+           display: flex; gap: 14px; flex-wrap: wrap; }
+  #stato span { display: flex; align-items: center; gap: 5px; }
+  .spia { width: 8px; height: 8px; border-radius: 50%; background: #c9c2b8; }
+  .spia.si { background: var(--ok); } .spia.no { background: var(--ko); }
+
+  #conversazione { flex: 1; overflow-y: auto; padding: 26px 22px; }
+  .centro { max-width: 780px; margin: 0 auto; }
+
+  .msg { margin-bottom: 22px; }
+  .msg.utente .bolla {
+    background: var(--utente); padding: 11px 15px; border-radius: 10px;
+    display: inline-block; max-width: 85%;
+  }
+  .msg.assistente .bolla {
+    background: var(--carta); border: 1px solid var(--bordo);
+    border-radius: 10px; padding: 15px 17px; white-space: pre-wrap;
+  }
+  .etichetta { font-size: 11px; color: var(--tenue); margin-bottom: 5px;
+               text-transform: uppercase; letter-spacing: .06em; }
+  .fonti { margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--bordo);
+           font-size: 12px; color: var(--tenue); }
+  .fonti code { background: var(--sfondo); padding: 2px 7px; border-radius: 4px;
+                margin-right: 6px; font-size: 11px; color: var(--accento); }
+  .fonti a { text-decoration: none; }
+  .fonti a:hover code { background: var(--accento); color: #fff; }
+  .lampeggia::after { content: "▋"; animation: b 1s steps(2) infinite; color: var(--accento); }
+  @keyframes b { 50% { opacity: 0 } }
+
+  .vuoto { color: var(--tenue); text-align: center; padding: 50px 20px; }
+  .vuoto h2 { color: var(--testo); font-size: 17px; font-weight: 600; margin-bottom: 6px; }
+  .esempi { display: flex; flex-direction: column; gap: 8px; max-width: 480px;
+            margin: 22px auto 0; }
+  .esempi button {
+    background: var(--carta); border: 1px solid var(--bordo); border-radius: 8px;
+    padding: 10px 14px; text-align: left; cursor: pointer; font: inherit;
+    font-size: 13px; color: var(--testo);
+  }
+  .esempi button:hover { border-color: var(--accento); color: var(--accento); }
+
+  footer { border-top: 1px solid var(--bordo); background: var(--carta); padding: 14px 22px; }
+  form { max-width: 780px; margin: 0 auto; display: flex; gap: 10px; }
+  input[type=text] {
+    flex: 1; padding: 11px 15px; border: 1px solid var(--bordo);
+    border-radius: 8px; font: inherit; background: var(--sfondo); color: var(--testo);
+  }
+  input[type=text]:focus { outline: 2px solid var(--accento); outline-offset: -1px; }
+  button[type=submit] {
+    padding: 11px 22px; border: 0; border-radius: 8px; cursor: pointer;
+    background: var(--accento); color: #fff; font: inherit; font-weight: 500;
+  }
+  button[type=submit]:disabled { background: #c9c2b8; cursor: not-allowed; }
+  .nota { max-width: 780px; margin: 9px auto 0; font-size: 11px; color: var(--tenue); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Assistente documentale</h1>
+  <div id="stato">
+    <span><i class="spia" id="s-modelli"></i>modelli</span>
+    <span><i class="spia" id="s-qdrant"></i><span id="t-qdrant">documenti</span></span>
+    <span><i class="spia" id="s-llm"></i>LLM</span>
+  </div>
+</header>
+
+<div id="conversazione">
+  <div class="centro" id="centro">
+    <div class="vuoto" id="vuoto">
+      <h2>Interroga i documenti aziendali</h2>
+      <p>Le risposte citano sempre il file da cui provengono.<br>
+         Se l'informazione non c'è, il sistema lo dichiara invece di inventarla.</p>
+      <div class="esempi">
+        <button>quanto pago 3 quadri QE-500 da rivenditore?</button>
+        <button>che DPI servono per lavorare in altezza?</button>
+        <button>entro quanto intervenite per un guasto bloccante?</button>
+        <button>qual è stato il fatturato nel 2024?</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <form id="modulo">
+    <input type="text" id="campo" placeholder="Scrivi una domanda..." autocomplete="off" autofocus>
+    <button type="submit" id="invia">Invia</button>
+  </form>
+  <div class="nota">Tutto in locale: nessun dato lascia questa macchina.
+    Su CPU una risposta richiede circa un minuto.</div>
+</footer>
+
+<script>
+const conv   = document.getElementById("conversazione");
+const centro = document.getElementById("centro");
+const modulo = document.getElementById("modulo");
+const campo  = document.getElementById("campo");
+const invia  = document.getElementById("invia");
+
+// --- stato dei servizi, chiesto al backend all'apertura
+async function aggiornaStato() {
+  try {
+    const s = await (await fetch("/api/salute")).json();
+    spia("s-modelli", s.modelli);
+    spia("s-qdrant", s.qdrant);
+    spia("s-llm", s.llm);
+    document.getElementById("t-qdrant").textContent =
+      s.chunk ? `${s.chunk} chunk` : "documenti";
+  } catch { ["s-modelli","s-qdrant","s-llm"].forEach(i => spia(i, false)); }
+}
+const spia = (id, ok) => document.getElementById(id).className = "spia " + (ok ? "si" : "no");
+aggiornaStato();
+
+function aggiungi(ruolo, testo) {
+  const d = document.createElement("div");
+  d.className = "msg " + ruolo;
+  d.innerHTML = `<div class="etichetta">${ruolo === "utente" ? "tu" : "assistente"}</div>
+                 <div class="bolla"></div>`;
+  d.querySelector(".bolla").textContent = testo;
+  centro.appendChild(d);
+  conv.scrollTop = conv.scrollHeight;
+  return d.querySelector(".bolla");
+}
+
+// Il modello produce un po' di markdown (**grassetto**, `codice`). Lo rendo
+// leggibile, ma PRIMA neutralizzo l'HTML: il testo deriva dai documenti del
+// cliente, e un documento con dentro <script> non deve poter eseguire nulla.
+function formatta(testo) {
+  const sicuro = testo
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return sicuro
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+
+async function chiedi(testo) {
+  document.getElementById("vuoto")?.remove();
+  aggiungi("utente", testo);
+
+  const bolla = aggiungi("assistente", "");
+  bolla.classList.add("lampeggia");
+  campo.value = ""; campo.disabled = invia.disabled = true;
+
+  try {
+    const r = await fetch("/api/domanda", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ testo }),
+    });
+
+    // Lettura a pezzi: il testo compare mentre l'LLM lo genera.
+    const lettore = r.body.getReader();
+    const dec = new TextDecoder();
+    let tutto = "";
+    while (true) {
+      const { done, value } = await lettore.read();
+      if (done) break;
+      tutto += dec.decode(value, { stream: true });
+
+      // Il backend segnala le fonti con un marcatore in coda.
+      const i = tutto.indexOf("___FONTI___");
+      bolla.innerHTML = formatta(i === -1 ? tutto : tutto.slice(0, i).trimEnd());
+      conv.scrollTop = conv.scrollHeight;
+    }
+
+    const i = tutto.indexOf("___FONTI___");
+    if (i !== -1) {
+      const fonti = tutto.slice(i + 11).split("|").filter(Boolean);
+      const box = document.createElement("div");
+      box.className = "fonti";
+      // encodeURIComponent: se un nome file contenesse caratteri speciali,
+      // vanno codificati per finire in un indirizzo senza romperlo.
+      box.innerHTML = "fonti: " + fonti.map(f =>
+        `<a href="/api/documento/${encodeURIComponent(f)}" target="_blank"
+            rel="noopener" title="apri il documento originale"><code>${f}</code></a>`
+      ).join("");
+      bolla.appendChild(box);
+    }
+  } catch (e) {
+    bolla.textContent = "Errore di rete: il backend risponde? (" + e.message + ")";
+  } finally {
+    bolla.classList.remove("lampeggia");
+    campo.disabled = invia.disabled = false;
+    campo.focus();
+    aggiornaStato();
+  }
+}
+
+modulo.addEventListener("submit", e => {
+  e.preventDefault();
+  const t = campo.value.trim();
+  if (t) chiedi(t);
+});
+
+document.addEventListener("click", e => {
+  if (e.target.matches(".esempi button")) chiedi(e.target.textContent);
+});
+</script>
+</body>
+</html>

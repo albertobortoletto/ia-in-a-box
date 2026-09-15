@@ -1,0 +1,9 @@
+{
+  // Interprete Python del progetto: quello dentro .venv, non quello di sistema.
+  // Senza questa riga VS Code usa il Python globale, dove le librerie del
+  // progetto non sono installate, e segnala import irrisolti.
+  "python.defaultInterpreterPath": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+
+  // Il terminale integrato attiva automaticamente il venv all'apertura.
+  "python.terminal.activateEnvironment": true
+}
