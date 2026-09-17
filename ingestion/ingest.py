@@ -14,10 +14,11 @@ import sys
 import uuid
 from pathlib import Path
 
-import fitz  # PyMuPDF, per leggere i PDF
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, VectorParams, PointStruct
-from sentence_transformers import SentenceTransformer
+from qdrant_client.models import (
+    Distance, FieldCondition, Filter, FilterSelector, MatchValue,
+    PayloadSchemaType, PointStruct, VectorParams,
+)
 
 # ----------------------------------------------------------------------------
 # CONFIGURAZIONE
@@ -37,6 +38,11 @@ from search import (  # noqa: E402
     QDRANT_URL,
 )
 from search import NOME_MODELLO_EMBEDDING as NOME_MODELLO  # noqa: E402
+from modelli import percorso_modello  # noqa: E402
+from lettori import FORMATI_OBSOLETI, FORMATI_SUPPORTATI, leggi_documento  # noqa: E402
+
+# Dopo search/modelli: la modalita' offline e' gia' impostata.
+from sentence_transformers import SentenceTransformer  # noqa: E402
 
 # Cartella da cui leggere i documenti.
 CARTELLA_DOCUMENTI = Path(__file__).parent.parent / "data" / "documenti_test"
@@ -54,58 +60,94 @@ SOVRAPPOSIZIONE = 200
 # ----------------------------------------------------------------------------
 # STEP 1 - LETTURA DEI DOCUMENTI
 # ----------------------------------------------------------------------------
-
-def leggi_documento(percorso: Path) -> str:
-    """Estrae il testo grezzo da un file. Per ora gestisce .txt, .md e .pdf."""
-    estensione = percorso.suffix.lower()
-
-    if estensione in (".txt", ".md"):
-        return percorso.read_text(encoding="utf-8")
-
-    if estensione == ".pdf":
-        # PyMuPDF apre il PDF e ne estrae il testo pagina per pagina.
-        # ATTENZIONE: funziona solo con PDF "nativi" (testo selezionabile).
-        # Sui PDF scansionati restituisce stringa vuota: li' servira' l'OCR
-        # (Docling/Surya), che aggiungeremo piu' avanti.
-        documento = fitz.open(percorso)
-        pagine = [pagina.get_text() for pagina in documento]
-        documento.close()
-        return "\n".join(pagine)
-
-    raise ValueError(f"Formato non supportato: {estensione}")
+# Un lettore per formato, in lettori.py: txt, md, pdf, docx, pptx, xlsx, csv.
+# Tutti restituiscono testo con i blocchi logici separati da riga vuota.
 
 
 # ----------------------------------------------------------------------------
 # STEP 2 - CHUNKING (spezzare il testo in pezzi)
 # ----------------------------------------------------------------------------
 
+def _blocchi_non_troppo_lunghi(testo: str) -> list[str]:
+    """
+    Spezza il testo sui confini logici (riga vuota) e, se un blocco resta piu'
+    lungo di DIMENSIONE_CHUNK, lo spezza ancora: prima per righe, poi, come
+    ultima risorsa, per caratteri.
+
+    Serve perche' un blocco non viene mai diviso dal chunker. Senza questo
+    passaggio un PDF (che PyMuPDF restituisce con a-capo singoli) diventava un
+    unico blocco enorme: il CV di prova era un chunk da 1108 token, e il modello
+    di embedding ne legge al massimo 512. Il resto veniva ignorato in silenzio.
+    """
+    risultato = []
+    for blocco in (b.strip() for b in testo.split("\n\n")):
+        if not blocco:
+            continue
+        if len(blocco) <= DIMENSIONE_CHUNK:
+            risultato.append(blocco)
+            continue
+
+        # Blocco troppo lungo: riaccorpo le sue righe in pezzi della misura giusta.
+        corrente = ""
+        for riga in (r.strip() for r in blocco.split("\n")):
+            if not riga:
+                continue
+            # Riga singola piu' lunga del limite: taglio per caratteri.
+            while len(riga) > DIMENSIONE_CHUNK:
+                if corrente:
+                    risultato.append(corrente)
+                    corrente = ""
+                risultato.append(riga[:DIMENSIONE_CHUNK])
+                riga = riga[DIMENSIONE_CHUNK:]
+            if corrente and len(corrente) + 1 + len(riga) > DIMENSIONE_CHUNK:
+                risultato.append(corrente)
+                corrente = riga
+            else:
+                corrente = f"{corrente}\n{riga}" if corrente else riga
+        if corrente:
+            risultato.append(corrente)
+    return risultato
+
+
 def spezza_in_chunk(testo: str) -> list[str]:
     """
-    Divide il testo in pezzi di ~DIMENSIONE_CHUNK caratteri, senza spezzare
-    i paragrafi a meta'.
+    Raggruppa i blocchi in chunk da ~DIMENSIONE_CHUNK caratteri, senza mai
+    tagliare un blocco a meta'.
 
-    Strategia: accumulo paragrafi finche' non raggiungo la dimensione target,
-    poi chiudo il chunk e ne apro uno nuovo ripartendo dagli ultimi caratteri
-    (sovrapposizione) per non perdere il filo del discorso.
+    SOVRAPPOSIZIONE: il chunk successivo riparte dagli ultimi blocchi INTERI del
+    precedente che stanno in SOVRAPPOSIZIONE caratteri. Prima si prendevano gli
+    ultimi 200 caratteri grezzi, che tagliavano a meta' riga: nel listino
+    lasciavano un "EUR/ora" orfano del proprio prezzo, e su una tabella Excel
+    avrebbero separato un importo dal nome del cliente. Blocchi interi o niente.
     """
-    # Un paragrafo = blocco separato da riga vuota.
-    paragrafi = [p.strip() for p in testo.split("\n\n") if p.strip()]
+    blocchi = _blocchi_non_troppo_lunghi(testo)
 
     chunk: list[str] = []
-    corrente = ""
+    corrente: list[str] = []
+    lunghezza = 0
 
-    for paragrafo in paragrafi:
-        # Se aggiungendo questo paragrafo sforo la dimensione, chiudo il chunk.
-        if corrente and len(corrente) + len(paragrafo) > DIMENSIONE_CHUNK:
-            chunk.append(corrente.strip())
-            # Riparto dalla coda del chunk appena chiuso (sovrapposizione).
-            corrente = corrente[-SOVRAPPOSIZIONE:] + "\n\n" + paragrafo
-        else:
-            corrente = f"{corrente}\n\n{paragrafo}" if corrente else paragrafo
+    for blocco in blocchi:
+        if corrente and lunghezza + len(blocco) > DIMENSIONE_CHUNK:
+            chunk.append("\n\n".join(corrente))
 
-    if corrente.strip():
-        chunk.append(corrente.strip())
+            # Coda da ripetere: blocchi interi, a partire dall'ultimo.
+            coda, lunghezza_coda = [], 0
+            for precedente in reversed(corrente):
+                if lunghezza_coda + len(precedente) > SOVRAPPOSIZIONE:
+                    break
+                coda.insert(0, precedente)
+                lunghezza_coda += len(precedente)
+            # Se la coda coincide con tutto il chunk, ripeterla duplicherebbe
+            # solo contenuto: meglio nessuna sovrapposizione.
+            if len(coda) == len(corrente):
+                coda, lunghezza_coda = [], 0
+            corrente, lunghezza = coda, lunghezza_coda
 
+        corrente.append(blocco)
+        lunghezza += len(blocco)
+
+    if corrente:
+        chunk.append("\n\n".join(corrente))
     return chunk
 
 
@@ -145,6 +187,9 @@ def prepara_collection(client: QdrantClient, dimensione_vettore: int) -> None:
             print("      python ingestion\\ingest.py")
             raise SystemExit(1)
 
+        # Idempotente: se l'indice esiste gia' Qdrant non fa nulla. Serve per le
+        # collection create prima che questo indice venisse introdotto.
+        client.create_payload_index(NOME_COLLECTION, "fonte", PayloadSchemaType.KEYWORD)
         print(f"[i] Collection '{NOME_COLLECTION}' gia' esistente, la riuso.")
         return
 
@@ -152,6 +197,9 @@ def prepara_collection(client: QdrantClient, dimensione_vettore: int) -> None:
         collection_name=NOME_COLLECTION,
         vectors_config=VectorParams(size=dimensione_vettore, distance=Distance.COSINE),
     )
+    # Indice sul campo "fonte": serve a cancellare velocemente tutti i chunk
+    # di un file quando lo si reindicizza.
+    client.create_payload_index(NOME_COLLECTION, "fonte", PayloadSchemaType.KEYWORD)
     print(f"[+] Creata collection '{NOME_COLLECTION}' (vettori da {dimensione_vettore} dim).")
 
 
@@ -160,11 +208,11 @@ def prepara_collection(client: QdrantClient, dimensione_vettore: int) -> None:
 # ----------------------------------------------------------------------------
 
 def main() -> None:
-    # --- Carico il modello di embedding.
-    # La prima volta lo scarica da HuggingFace (~470MB) e lo mette in cache
-    # nella home utente; dalle volte successive parte in pochi secondi.
-    print(f"[.] Carico il modello '{NOME_MODELLO}' (la prima volta scarica ~470MB)...")
-    modello = SentenceTransformer(NOME_MODELLO)
+    # --- Carico il modello di embedding dalla cartella locale.
+    # Nessun download e nessuna rete: se il modello manca, percorso_modello si
+    # ferma e indica di eseguire scarica_modelli.py.
+    print(f"[.] Carico il modello '{NOME_MODELLO}' dalla cartella locale...")
+    modello = SentenceTransformer(percorso_modello(NOME_MODELLO))
     dimensione_vettore = modello.get_sentence_embedding_dimension()
     print(f"[+] Modello pronto. Produce vettori da {dimensione_vettore} dimensioni.")
 
@@ -173,10 +221,18 @@ def main() -> None:
     prepara_collection(client, dimensione_vettore)
 
     # --- Leggo tutti i file supportati nella cartella.
-    file_da_processare = [
-        f for f in sorted(CARTELLA_DOCUMENTI.iterdir())
-        if f.suffix.lower() in (".txt", ".md", ".pdf")
-    ]
+    tutti = [f for f in sorted(CARTELLA_DOCUMENTI.iterdir()) if f.is_file()]
+    file_da_processare = [f for f in tutti if f.suffix.lower() in FORMATI_SUPPORTATI]
+
+    # Meglio dire cosa si scarta che ignorarlo in silenzio.
+    # "~$..." sono i file temporanei che Office crea mentre un documento e' aperto.
+    for f in tutti:
+        estensione = f.suffix.lower()
+        if estensione in FORMATI_OBSOLETI:
+            print(f"[!] {f.name}: non letto - {FORMATI_OBSOLETI[estensione]}")
+        elif estensione not in FORMATI_SUPPORTATI and not f.name.startswith("~$"):
+            print(f"[i] {f.name}: formato {estensione or '(nessuno)'} non gestito, ignorato")
+    file_da_processare = [f for f in file_da_processare if not f.name.startswith("~$")]
 
     if not file_da_processare:
         print(f"[!] Nessun documento trovato in {CARTELLA_DOCUMENTI}")
@@ -184,8 +240,15 @@ def main() -> None:
 
     punti_totali = 0
 
+    limite_token = modello.max_seq_length
+
     for percorso in file_da_processare:
-        testo = leggi_documento(percorso)
+        # Un file rotto non deve fermare l'indicizzazione di tutti gli altri.
+        try:
+            testo = leggi_documento(percorso)
+        except Exception as errore:
+            print(f"[!] {percorso.name}: impossibile leggerlo ({type(errore).__name__}: {errore})")
+            continue
 
         if not testo.strip():
             print(f"[!] {percorso.name}: nessun testo estratto (PDF scansionato? servira' OCR)")
@@ -220,9 +283,28 @@ def main() -> None:
                 },
             ))
 
+        # Prima cancello TUTTI i chunk esistenti di questo file, poi inserisco i
+        # nuovi. Gli ID deterministici bastavano a sovrascrivere, ma se il file
+        # si accorciava (o cambiava il chunker) i chunk in eccesso restavano
+        # orfani e continuavano a comparire nelle risposte.
+        client.delete(
+            collection_name=NOME_COLLECTION,
+            points_selector=FilterSelector(filter=Filter(must=[
+                FieldCondition(key="fonte", match=MatchValue(value=percorso.name))
+            ])),
+        )
         client.upsert(collection_name=NOME_COLLECTION, points=punti)
         punti_totali += len(punti)
-        print(f"[+] {percorso.name}: {len(pezzi)} chunk indicizzati")
+
+        # Rete di sicurezza: un chunk oltre il limite del modello viene troncato
+        # in silenzio. Tabelle molto dense di numeri possono superarlo anche
+        # sotto i 1200 caratteri.
+        troppo_lunghi = sum(
+            1 for testo_chunk in testi_con_prefisso
+            if len(modello.tokenizer.tokenize(testo_chunk)) > limite_token
+        )
+        avviso = f"   [!] {troppo_lunghi} oltre {limite_token} token, troncati" if troppo_lunghi else ""
+        print(f"[+] {percorso.name}: {len(pezzi)} chunk indicizzati{avviso}")
 
     print(f"\n[OK] Indicizzazione completata: {punti_totali} chunk totali in Qdrant.")
     print(f"     Controlla su http://localhost:6333/dashboard#/collections/{NOME_COLLECTION}")

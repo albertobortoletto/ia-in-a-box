@@ -20,11 +20,8 @@ Uso:  python ingestion/rag.py "quanto costa un quadro QE-500 per un rivenditore?
 import os
 import sys
 
-from openai import OpenAI
-from qdrant_client import QdrantClient
-from sentence_transformers import CrossEncoder, SentenceTransformer
-
-# search.py carica .env: importarlo per primo rende disponibili le variabili.
+# search (che a sua volta importa modelli) va importato PRIMA di
+# sentence_transformers: imposta la modalita' offline e carica il .env.
 from search import (
     NOME_MODELLO_EMBEDDING,
     NOME_MODELLO_RERANKER,
@@ -34,6 +31,11 @@ from search import (
     recupera,
     registra_domanda,
 )
+from modelli import percorso_modello  # noqa: E402
+
+from openai import OpenAI  # noqa: E402
+from qdrant_client import QdrantClient  # noqa: E402
+from sentence_transformers import CrossEncoder, SentenceTransformer  # noqa: E402
 
 # Indirizzo del server llama.cpp (container "llm" del docker-compose).
 # Su un server con GPU qui ci sarebbe vLLM, sulla stessa rotta /v1: cambia solo
@@ -94,8 +96,8 @@ def costruisci_prompt(domanda: str, chunk_rilevanti: list) -> str:
 
 def rispondi(domanda: str) -> None:
     print("[.] Carico i modelli di retrieval...")
-    embedder = SentenceTransformer(NOME_MODELLO_EMBEDDING)
-    reranker = CrossEncoder(NOME_MODELLO_RERANKER)
+    embedder = SentenceTransformer(percorso_modello(NOME_MODELLO_EMBEDDING))
+    reranker = CrossEncoder(percorso_modello(NOME_MODELLO_RERANKER))
     qdrant = QdrantClient(url=QDRANT_URL)
 
     # --- RETRIEVAL (identico a search.py: e' la stessa funzione)

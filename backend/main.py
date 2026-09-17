@@ -28,7 +28,6 @@ from fastapi.staticfiles import StaticFiles
 from openai import OpenAI
 from pydantic import BaseModel
 from qdrant_client import QdrantClient
-from sentence_transformers import CrossEncoder, SentenceTransformer
 
 # Riuso la logica gia' scritta e collaudata invece di riscriverla.
 sys.path.insert(0, str(Path(__file__).parent.parent / "ingestion"))
@@ -50,11 +49,34 @@ from search import (  # noqa: E402
     SOGLIA_RILEVANZA,
     recupera,
 )
+from modelli import CARTELLA_MODELLI, percorso_modello  # noqa: E402
 
-STATICI = Path(__file__).parent / "static"
+# Dopo search/modelli: la modalita' offline e' gia' impostata.
+from sentence_transformers import CrossEncoder, SentenceTransformer  # noqa: E402
+
+# La cartella servita sulla radice "/". Dentro deve esserci index.html: con
+# html=True il server lo restituisce quando si chiede una cartella.
+# L'URL rispecchia la struttura del disco: se il file sta in static/frontend/,
+# e STATICI punta a static/, la pagina finisce su /frontend/ e "/" da' 404.
+STATICI = Path(__file__).parent / "static" / "frontend"
 
 # I documenti indicizzati: e' l'UNICA cartella da cui il backend consegna file.
 CARTELLA_DOCUMENTI = Path(__file__).parent.parent / "data" / "documenti_test"
+
+# Formati che il browser sa mostrare da solo.
+TIPI_VISUALIZZABILI = {
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/plain; charset=utf-8",
+    ".csv": "text/plain; charset=utf-8",
+    ".pdf": "application/pdf",
+}
+# Formati che vanno scaricati e aperti con il programma giusto.
+TIPI_DA_SCARICARE = {
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
 
 # Qui vivono i modelli per tutta la durata del processo. E' l'intero punto del
 # backend: caricati una volta all'avvio, riusati da ogni richiesta.
@@ -91,6 +113,7 @@ def stampa_configurazione(secondi: float) -> None:
     dim = RISORSE["embedder"].get_sentence_embedding_dimension()
     _riga("  embedding", NOME_MODELLO_EMBEDDING, f"({dim} dimensioni)")
     _riga("  reranker", NOME_MODELLO_RERANKER)
+    _riga("  cartella", str(CARTELLA_MODELLI), "(caricati da disco, non per nome)")
 
     # Il nome vero del modello caricato lo sa solo il server LLM: glielo chiedo,
     # invece di fidarmi di quello che c'e' scritto nel .env.
@@ -148,7 +171,8 @@ def stampa_configurazione(secondi: float) -> None:
     offline = os.getenv("HF_HUB_OFFLINE") == "1"
     print()
     _riga("modalita' offline", "SI" if offline else "NO",
-          "" if offline else "<- le librerie contattano HuggingFace all'avvio")
+          "(nessun contatto con HuggingFace)" if offline
+          else "<- qualcuno ha forzato HF_HUB_OFFLINE=0")
 
     if avvisi:
         print("\n  " + "-" * (LARGHEZZA - 4))
@@ -156,7 +180,9 @@ def stampa_configurazione(secondi: float) -> None:
             print(f"  [!] {a}")
 
     print("\n" + "=" * LARGHEZZA)
-    print(f"  pronto in {secondi:.1f}s  ->  http://localhost:8000")
+    host = os.getenv("BACKEND_HOST", "127.0.0.1")
+    indirizzo = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host
+    print(f"  pronto in {secondi:.1f}s  ->  http://{indirizzo}:{os.getenv('BACKEND_PORT', '8000')}")
     print("=" * LARGHEZZA + "\n")
 
 
@@ -170,8 +196,8 @@ async def ciclo_di_vita(app: FastAPI):
     print("[.] Carico i modelli (una volta sola)...")
     t = time.perf_counter()
 
-    RISORSE["embedder"] = SentenceTransformer(NOME_MODELLO_EMBEDDING)
-    RISORSE["reranker"] = CrossEncoder(NOME_MODELLO_RERANKER)
+    RISORSE["embedder"] = SentenceTransformer(percorso_modello(NOME_MODELLO_EMBEDDING))
+    RISORSE["reranker"] = CrossEncoder(percorso_modello(NOME_MODELLO_RERANKER))
     RISORSE["qdrant"] = QdrantClient(url=QDRANT_URL)
     RISORSE["llm"] = OpenAI(base_url=BASE_URL, api_key="non-serve-in-locale")
 
@@ -322,9 +348,18 @@ def apri_documento(nome: str):
     if not percorso.is_file():
         raise HTTPException(status_code=404, detail=f"Documento non trovato: {nome}")
 
-    # inline: il browser prova a mostrarlo invece di scaricarlo.
-    return FileResponse(percorso, media_type="text/plain; charset=utf-8",
-                        content_disposition_type="inline")
+    # Il tipo di contenuto dipende dal formato. Prima era sempre text/plain, che
+    # per un .xlsx o un .docx mostrava byte illeggibili nel browser.
+    #   - testo e PDF: il browser li sa mostrare -> "inline", si aprono nella scheda
+    #   - Office: il browser non li sa mostrare -> "attachment", si scaricano e
+    #     l'utente li apre con Word, Excel o PowerPoint
+    estensione = percorso.suffix.lower()
+    if estensione in TIPI_VISUALIZZABILI:
+        return FileResponse(percorso, media_type=TIPI_VISUALIZZABILI[estensione],
+                            content_disposition_type="inline")
+    tipo = TIPI_DA_SCARICARE.get(estensione, "application/octet-stream")
+    return FileResponse(percorso, media_type=tipo, filename=percorso.name,
+                        content_disposition_type="attachment")
 
 
 # Il frontend viene servito dallo stesso processo: una sola porta da aprire,

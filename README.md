@@ -7,10 +7,11 @@ interfaccia web.
 ## Architettura attuale
 
 ```
-documenti (.txt/.pdf)
+documenti (.txt .md .pdf .docx .pptx .xlsx .xlsm .csv)
    │  ingest.py
-   ├─ estrazione testo      PyMuPDF
-   ├─ chunking              ~1200 caratteri, overlap 200
+   ├─ lettura               lettori.py: un lettore per formato
+   ├─ chunking              ~1200 caratteri, blocchi mai tagliati a meta'
+   ├─ pulizia               cancella i chunk vecchi del file prima di reinserire
    ├─ embedding             intfloat/multilingual-e5-small (384 dim)
    └─ scrittura             Qdrant (container Docker, porta 6333)
 
@@ -39,12 +40,18 @@ I due script di query condividono la funzione `recupera()` definita in
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-# 2. database vettoriale
+# 2. modelli - UNICO passo che richiede internet
+.\.venv\Scripts\python.exe ingestion\scarica_modelli.py
+
+# 3. database vettoriale e LLM
 docker compose up -d
 
-# 3. indicizzazione
+# 4. indicizzazione
 .\.venv\Scripts\python.exe ingestion\ingest.py
 ```
+
+Dopo il passo 2 la macchina puo' essere scollegata da internet: tutto il resto
+funziona offline (vedi "Funzionamento offline").
 
 Il progetto sta in OneDrive, quindi `.venv\` (~1 GB) e `qdrant_storage\` vengono
 sincronizzati. Se in futuro dovessero comparire conflitti di sincronizzazione o
@@ -104,7 +111,7 @@ python ingestion\ingest.py
 ```
 
 Legge tutto quello che sta in `data\documenti_test\` (formati: `.txt`, `.md`,
-`.pdf`). Rilanciarlo su documenti gia' indicizzati non duplica nulla: gli ID
+`.pdf`, `.docx`, `.pptx`, `.xlsx`, `.xlsm`, `.csv`). Rilanciarlo su documenti gia' indicizzati non duplica nulla: gli ID
 sono deterministici, i punti vengono sovrascritti. Nella dashboard non vedrai
 cambiare niente, ed e' corretto.
 
@@ -166,8 +173,9 @@ E' la differenza fra 60 secondi a domanda e 45.
 
 - `backend\main.py`  - FastAPI: tiene i modelli in RAM, espone `/api/domanda`
   (risposta in streaming) e `/api/salute` (stato dei servizi)
-- `backend\static\index.html` - la pagina che l'utente vede: chat, spie di
-  stato, fonti citate sotto ogni risposta
+- `backend\static\frontend\` - la pagina che l'utente vede (`index.html`,
+  `style.css`, `logo.jpeg`): chat, spie di stato, fonti citate sotto ogni risposta.
+  Modifiche a questi file: basta ricaricare la pagina (Ctrl+F5), senza riavviare.
 
 La logica NON e' duplicata: il backend importa `recupera()` da `search.py` e
 `costruisci_prompt()` da `rag.py`. Gli script restano utili per diagnosticare.
@@ -196,7 +204,66 @@ estrae zero caratteri e lo script lo segnala esplicitamente — servira' l'OCR,
 che non e' ancora implementato.
 
 Dashboard Qdrant: http://localhost:6333/dashboard
-Collection: http://localhost:6333/dashboard#/collections/documenti_aziendali
+Collection: http://localhost:6333/dashboard#/collections/doc_multilingual_e5_small
+(il nome deriva dal modello di embedding: e' stampato nel banner del backend)
+
+## Formati supportati
+
+Un lettore per formato in `ingestion\lettori.py`. Tutti producono testo con i
+blocchi logici (paragrafo, riga di tabella, slide) separati da riga vuota, che
+e' il confine rispettato dal chunker.
+
+| Formato | Cosa viene letto |
+|---|---|
+| `.txt` `.md` | tutto il testo (UTF-8, con ripiego sulla codifica Windows) |
+| `.pdf` | solo PDF con testo selezionabile; le scansioni danno zero testo e vengono segnalate |
+| `.docx` | paragrafi, titoli (marcati `##`) e tabelle, **nell'ordine del documento** |
+| `.pptx` | una sezione per slide: titolo, testi, tabelle, **note del relatore** |
+| `.xlsx` `.xlsm` | tutti i fogli, una riga = un blocco; valori calcolati, non formule |
+| `.csv` | come Excel; separatore riconosciuto da solo (`;` per gli export italiani) |
+
+### Le tabelle ripetono le intestazioni
+
+Una riga di tabella trasformata in testo semplice perde il significato:
+
+```
+Rossi Srl | Padova | 45000 | 2025          <- 45000 cosa?
+```
+
+Qui ogni riga porta con se' le intestazioni:
+
+```
+[foglio Clienti, riga 3] Cliente: Hotel Laguna Blu | Citta': Venezia | Fatturato 2025 (EUR): 31750
+```
+
+Qualunque riga finisca in qualunque chunk resta comprensibile da sola. Effetto
+misurato: sulla domanda "quanto ha fatturato Bianchi Costruzioni nel 2025" il
+reranker assegna 0,999 al chunk giusto.
+
+### Formati non letti
+
+- `.doc` `.xls` `.ppt` (Office 97-2003): segnalati con l'indicazione di salvarli
+  nel formato nuovo. Non vengono ignorati in silenzio.
+- file che iniziano con `~$`: sono i temporanei che Office crea mentre un
+  documento e' aperto, ignorati.
+- qualunque altro formato: segnalato come non gestito.
+- un file danneggiato viene segnalato e saltato, senza fermare gli altri.
+
+### Il chunking
+
+Due regole, entrambe introdotte correggendo difetti reali:
+
+1. **Un blocco troppo lungo viene spezzato** (prima per righe, poi per
+   caratteri). Prima non succedeva: PyMuPDF restituisce i PDF con a-capo
+   singoli, quindi un intero PDF era un solo blocco. Il CV di prova era un chunk
+   da 1108 token, ma il modello di embedding ne legge **al massimo 512**: piu' di
+   meta' del documento non era mai stata indicizzata. Ora sono 4 chunk.
+2. **La sovrapposizione e' fatta di blocchi interi**, mai di caratteri grezzi. Prima
+   si ripetevano gli ultimi 200 caratteri, tagliando a meta' riga (il `EUR/ora`
+   orfano nel listino). Su una tabella avrebbe separato un importo dal cliente.
+
+`ingest.py` segnala comunque se un chunk supera il limite di token del modello:
+tabelle molto dense di numeri possono superarlo anche sotto i 1200 caratteri.
 
 ## Porte occupate
 
@@ -290,9 +357,11 @@ Attenzione: cambiare la porta nel messaggio stampato all'avvio non basta, e'
 - **I dati di Qdrant** stanno in `qdrant_storage/` dentro il progetto e
   sopravvivono a `docker compose down`. Per ripartire puliti basta cancellare
   la cartella e rilanciare `ingest.py`.
-- **Gli ID dei punti sono deterministici** (uuid5 su `nomefile:indice`), quindi
-  rilanciare `ingest.py` sovrascrive invece di duplicare. Limite noto: se un
-  documento si accorcia, i chunk in eccesso restano orfani.
+- **Reindicizzare un file e' sicuro**: prima di inserire i nuovi chunk, `ingest.py`
+  cancella tutti quelli esistenti con la stessa `fonte` (c'e' un indice su quel
+  campo). Niente duplicati e niente chunk orfani, anche se il documento si
+  accorcia o cambia il modo di spezzarlo. Gli ID restano deterministici (uuid5
+  su `nomefile:indice`).
 
 ## Cambiare i modelli
 
@@ -300,9 +369,17 @@ I tre modelli si sostituiscono in tre modi diversi, con vincoli diversi.
 
 ### 1. Embedding (bi-encoder) - il piu' invasivo
 
+Nel `.env`:
+
+```
+MODELLO_EMBEDDING=BAAI/bge-m3
+```
+
+poi:
+
 ```powershell
-$env:MODELLO_EMBEDDING = "BAAI/bge-m3"
-python ingestion\ingest.py      # reindicizza TUTTO
+python ingestion\scarica_modelli.py   # con internet, una volta
+python ingestion\ingest.py            # reindicizza TUTTO
 ```
 
 Due cose si adattano da sole:
@@ -321,9 +398,13 @@ Costo: reindicizzare tutto l'archivio del cliente.
 
 ### 2. Reranker (cross-encoder) - facile, ma va ritarata la soglia
 
-```powershell
-$env:MODELLO_RERANKER = "jinaai/jina-reranker-v2-base-multilingual"
+Nel `.env`:
+
 ```
+MODELLO_RERANKER=jinaai/jina-reranker-v2-base-multilingual
+```
+
+poi `python ingestion\scarica_modelli.py` (con internet, una volta).
 
 Nessuna reindicizzazione: il reranker non tocca il database, legge il testo dal
 payload. **Ma va ritarata `SOGLIA_RILEVANZA`**: reranker diversi usano scale di
@@ -374,39 +455,63 @@ da qualche parte: la sparsita' accelera l'inferenza, non riduce la memoria.
 
 ## Funzionamento offline (air-gapped)
 
-Durante una query nessun dato lascia la macchina: gli unici indirizzi contattati
-sono `localhost:6333` (Qdrant) e `localhost:8080` (llama.cpp).
+**Nessuno script contatta internet, a parte `scarica_modelli.py`.**
 
-**Ma di default non e' completamente offline.** `sentence-transformers` a ogni
-caricamento interroga HuggingFace per verificare se esiste una versione piu'
-recente del modello. Il modello non viene riscaricato (e' in cache), ma la
-chiamata di rete parte. Sintomo: il messaggio "Xet Storage is enabled for this
-repo..." stampato a ogni esecuzione.
+### Come funziona
 
-Per sopprimerla:
+I modelli si caricano da una **cartella locale**, mai per nome:
 
-```powershell
-$env:HF_HUB_OFFLINE = "1"
-$env:TRANSFORMERS_OFFLINE = "1"
+```python
+SentenceTransformer("intfloat/multilingual-e5-small")
+    # un NOME: la libreria lo risolve su HuggingFace -> rete
+
+SentenceTransformer("C:/Users/mocha/dev/models/intfloat--multilingual-e5-small")
+    # una CARTELLA: la libreria legge i file e basta -> nessuna rete
 ```
 
-Verificato due volte:
+Il meccanismo sta in `ingestion/modelli.py`:
 
-1. con queste variabili la pipeline completa funziona identica e il messaggio
-   sparisce;
-2. sostituendo `socket.connect` e `socket.create_connection` con versioni che
-   registrano ogni tentativo di connessione TCP, una query completa apre
-   **6 connessioni, tutte verso localhost** (`:6333` Qdrant, `:8080` llama.cpp).
-   Nessuna destinazione esterna.
+- `percorso_modello(nome)` trasforma il nome del `.env` nella cartella locale
+  (il `/` diventa `--`). Se la cartella non c'e' **si ferma** con un messaggio che
+  indica di lanciare `scarica_modelli.py`, invece di tentare il download;
+- imposta per default `HF_HUB_OFFLINE=1` e `TRANSFORMERS_OFFLINE=1`, come seconda
+  barriera. Deve essere importato **prima** di `sentence_transformers`, perche'
+  quelle variabili vengono lette al momento dell'import.
 
-Lo script di audit e' riproducibile: intercettando le primitive socket, qualsiasi
-libreria che tentasse una chiamata verso l'esterno comparirebbe nell'elenco.
+Tutti i modelli stanno in `CARTELLA_MODELLI` (nel `.env`):
 
-**Sull'appliance consegnata al cliente vanno impostate sempre**, sia per la
-promessa commerciale (nessun traffico uscente osservabile da un firewall) sia
-perche' su una macchina realmente isolata quelle chiamate andrebbero in timeout,
-rallentando ogni avvio. In sviluppo invece conviene lasciarle disattivate,
-altrimenti non si possono scaricare modelli nuovi.
+```
+C:\Users\mocha\dev\models\
+  intfloat--multilingual-e5-small\       embedding      ~470 MB
+  BAAI--bge-reranker-v2-m3\              reranker       ~2,1 GB
+  Qwen3-4B-Instruct-2507-Q4_K_M.gguf     LLM            ~2,3 GB
+```
+
+La cartella e' autosufficiente: si puo' preparare su una macchina connessa e
+copiare con una chiavetta su quella del cliente.
+
+### Aggiungere o cambiare un modello
+
+1. cambia il nome nel `.env`
+2. `python ingestion\scarica_modelli.py` (con internet)
+3. riavvia cio' che lo usa
+
+`scarica_modelli.py` salta i modelli gia' presenti, quindi rilanciarlo e' innocuo.
+
+### Verificato
+
+Pipeline completa (`rag.py`) eseguita con:
+
+- **nessuna** variabile offline impostata nel terminale;
+- la cache di HuggingFace (`HF_HOME`) puntata su una **cartella vuota**;
+- `socket.connect` e `socket.create_connection` intercettati per registrare ogni
+  connessione TCP.
+
+Risultato: risposta corretta, **6 connessioni tutte verso localhost / ::1**,
+nessuna destinazione esterna, **zero file** scritti nella cache di HuggingFace.
+Quindi il sistema non dipende ne' dalla rete ne' dalla cache di HuggingFace.
+
+Il backend lo conferma all'avvio: `modalita' offline: SI`.
 
 ### Attenzione: questa macchina di sviluppo NON e' air-gapped
 
@@ -438,6 +543,6 @@ difesa serve davvero.
 ## Da fare
 
 - [ ] OCR per PDF scansionati (Docling / Surya)
-- [ ] Chunking strutturale invece che a conteggio caratteri
-- [ ] Cancellazione per fonte prima del reinserimento (chunk orfani)
-- [ ] Backend FastAPI + frontend
+- [ ] Chunking per sezioni (titoli di Word, pagine) invece che per dimensione
+- [ ] Domande di aggregazione ("tutti i clienti"): estrazione strutturata in una tabella SQL
+- [ ] Autenticazione e permessi sui documenti (bloccante prima di BACKEND_HOST=0.0.0.0)

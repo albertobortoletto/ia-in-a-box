@@ -17,3 +17,8 @@ uvicorn[standard]==0.41.0
 
 # Legge la configurazione dal file .env (modelli, soglie, hardware)
 python-dotenv==1.2.1
+
+# Lettura documenti Office (Word, PowerPoint, Excel)
+python-docx==1.2.0
+python-pptx==1.0.2
+openpyxl==3.1.5

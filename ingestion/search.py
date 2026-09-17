@@ -19,24 +19,18 @@ import os
 import sys
 from pathlib import Path
 
-from dotenv import load_dotenv
-from qdrant_client import QdrantClient
-from sentence_transformers import CrossEncoder, SentenceTransformer
-
-RADICE = Path(__file__).parent.parent
-
-# --- Carica la configurazione da .env, se c'e'.
-# Questo file e' importato da TUTTI gli altri (ingest, rag, backend), quindi
-# basta caricarlo qui perche' valga ovunque.
+# modelli PRIMA di sentence_transformers: carica il .env e imposta la modalita'
+# offline, che le librerie di HuggingFace leggono solo al momento dell'import.
 #
-# Precedenza, dalla piu' forte alla piu' debole:
-#   1. variabile d'ambiente gia' impostata nel terminale  (override=False lo rispetta)
+# Precedenza della configurazione, dalla piu' forte alla piu' debole:
+#   1. variabile d'ambiente gia' impostata nel terminale
 #   2. valore scritto nel file .env
-#   3. valore di default indicato qui sotto in os.getenv(...)
-#
-# Cosi' .env e' la configurazione stabile della macchina, e la riga di comando
-# resta disponibile per una prova al volo senza toccare il file.
-load_dotenv(RADICE / ".env", override=False)
+#   3. valore di default indicato in os.getenv(...)
+sys.path.insert(0, str(Path(__file__).parent))
+from modelli import RADICE, percorso_modello  # noqa: E402
+
+from qdrant_client import QdrantClient  # noqa: E402
+from sentence_transformers import CrossEncoder, SentenceTransformer  # noqa: E402
 
 # Storico delle domande poste: lo scrive search.py, lo rilegge visualizza.py.
 STORICO = RADICE / "data" / "storico_domande.txt"
@@ -148,8 +142,8 @@ def recupera(domanda: str, embedder, reranker, client) -> list:
 
 
 def cerca(domanda: str) -> None:
-    embedder = SentenceTransformer(NOME_MODELLO_EMBEDDING)
-    reranker = CrossEncoder(NOME_MODELLO_RERANKER)
+    embedder = SentenceTransformer(percorso_modello(NOME_MODELLO_EMBEDDING))
+    reranker = CrossEncoder(percorso_modello(NOME_MODELLO_RERANKER))
     client = QdrantClient(url=QDRANT_URL)
 
     riordinati = recupera(domanda, embedder, reranker, client)

@@ -39,12 +39,15 @@ data/storico_domande.txt
 # --- DOCUMENTI ---------------------------------------------------------------
 # I documenti indicizzati NON vanno su git: sono dati, spesso riservati, e
 # quelli di un cliente non devono mai finire in un repository.
-# Eccezione: i tre file di esempio sintetici, utili a chi clona il progetto
+# Eccezione: i file di esempio sintetici (dati inventati), utili a chi clona il progetto
 # per provarlo subito.
 data/documenti_test/*
 !data/documenti_test/listino_prezzi_2026.txt
 !data/documenti_test/procedura_sicurezza_cantiere.txt
 !data/documenti_test/contratto_manutenzione_tipo.txt
+!data/documenti_test/clienti_2025.xlsx
+!data/documenti_test/verbale_riunione_tecnica.docx
+!data/documenti_test/offerta_fotovoltaico_laguna_blu.pptx
 
 # --- SISTEMA E EDITOR -------------------------------------------------------
 .DS_Store

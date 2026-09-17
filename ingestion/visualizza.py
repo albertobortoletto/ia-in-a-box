@@ -19,15 +19,22 @@ import sys
 import webbrowser
 from pathlib import Path
 
-import numpy as np
-from qdrant_client import QdrantClient
-from sentence_transformers import SentenceTransformer
-from sklearn.decomposition import PCA
+# Configurazione condivisa: stesso modello, collection e prefissi usati da
+# ingest.py e search.py. Prima erano scritti a mano qui, e dopo il cambio di
+# nome della collection questo script puntava a una collection inesistente.
+sys.path.insert(0, str(Path(__file__).parent))
+from search import (  # noqa: E402
+    NOME_COLLECTION,
+    PREFISSO_DOMANDA,
+    QDRANT_URL,
+)
+from search import NOME_MODELLO_EMBEDDING as NOME_MODELLO  # noqa: E402
+from modelli import percorso_modello  # noqa: E402
 
-NOME_MODELLO = "intfloat/multilingual-e5-small"
-QDRANT_URL = "http://localhost:6333"
-NOME_COLLECTION = "documenti_aziendali"
-PREFISSO_DOMANDA = "query: "
+import numpy as np  # noqa: E402
+from qdrant_client import QdrantClient  # noqa: E402
+from sentence_transformers import SentenceTransformer  # noqa: E402
+from sklearn.decomposition import PCA  # noqa: E402
 
 DOMANDE_DEFAULT = [
     "quanto costa il quadro elettrico industriale?",
@@ -78,7 +85,7 @@ def main() -> None:
 
     print(f"[i] Domande: {origine}")
 
-    modello = SentenceTransformer(NOME_MODELLO)
+    modello = SentenceTransformer(percorso_modello(NOME_MODELLO))
     client = QdrantClient(url=QDRANT_URL)
 
     # --- Recupero i vettori gia' salvati (non li ricalcolo: voglio proprio
