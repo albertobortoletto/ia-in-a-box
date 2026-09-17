@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>INABOX</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <div class="marchio">
+    <img src="logo.jpeg" alt="Logo INABOX">
+    <h1>INABOX</h1>
+  </div>
+  <div id="stato">
+    <span><i class="spia" id="s-modelli"></i>modelli</span>
+    <span><i class="spia" id="s-qdrant"></i><span id="t-qdrant">documenti</span></span>
+    <span><i class="spia" id="s-llm"></i>LLM</span>
+  </div>
+</header>
+
+<div id="conversazione">
+  <div class="centro" id="centro"></div>
+</div>
+
+<div id="zona-ricerca" class="centrata">
+  <div class="titolo-iniziale" id="titoloIniziale">
+    <h2>chiedi a INABOX!</h2>
+    <p>Il tuo assistente aziendale locale.</p>
+  </div>
+
+  <form id="modulo">
+    <input type="text" id="campo" placeholder="Scrivi una domanda..." autocomplete="off" autofocus>
+    <button type="submit" id="invia" aria-label="Invia">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+           stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14"/>
+        <path d="M13 6l6 6-6 6"/>
+      </svg>
+    </button>
+  </form>
+
+  <div class="nota">Il tuo assistente aziendale locale.</div>
+</div>
+
+<script>
+const conv   = document.getElementById("conversazione");
+const centro = document.getElementById("centro");
+const modulo = document.getElementById("modulo");
+const campo  = document.getElementById("campo");
+const invia  = document.getElementById("invia");
+const zonaRicerca = document.getElementById("zona-ricerca");
+
+let iniziata = false; // diventa true alla prima domanda: la barra scende in basso
+
+// --- stato dei servizi, chiesto al backend all'apertura
+async function aggiornaStato() {
+  try {
+    const s = await (await fetch("/api/salute")).json();
+    spia("s-modelli", s.modelli);
+    spia("s-qdrant", s.qdrant);
+    spia("s-llm", s.llm);
+    document.getElementById("t-qdrant").textContent =
+      s.chunk ? `${s.chunk} chunk` : "documenti";
+  } catch { ["s-modelli","s-qdrant","s-llm"].forEach(i => spia(i, false)); }
+}
+const spia = (id, ok) => document.getElementById(id).className = "spia " + (ok ? "si" : "no");
+aggiornaStato();
+
+function aggiungi(ruolo, testo) {
+  const d = document.createElement("div");
+  d.className = "msg " + ruolo;
+  d.innerHTML = `<div class="etichetta">${ruolo === "utente" ? "tu" : "assistente"}</div>
+                 <div class="bolla"></div>`;
+  d.querySelector(".bolla").textContent = testo;
+  centro.appendChild(d);
+  conv.scrollTop = conv.scrollHeight;
+  return d.querySelector(".bolla");
+}
+
+// Il modello produce un po' di markdown (**grassetto**, `codice`). Lo rendo
+// leggibile, ma PRIMA neutralizzo l'HTML: il testo deriva dai documenti del
+// cliente, e un documento con dentro <script> non deve poter eseguire nulla.
+function formatta(testo) {
+  const sicuro = testo
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return sicuro
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+
+async function chiedi(testo) {
+  // prima domanda: la barra si sposta dal centro al fondo, con animazione
+  if (!iniziata) {
+    iniziata = true;
+    zonaRicerca.classList.remove("centrata");
+    zonaRicerca.classList.add("in-basso");
+    document.body.classList.add("chat-iniziata");
+  }
+
+  aggiungi("utente", testo);
+
+  const bolla = aggiungi("assistente", "");
+  bolla.classList.add("lampeggia");
+  campo.value = ""; campo.disabled = invia.disabled = true;
+
+  try {
+    const r = await fetch("/api/domanda", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ testo }),
+    });
+
+    // Lettura a pezzi: il testo compare mentre l'LLM lo genera.
+    const lettore = r.body.getReader();
+    const dec = new TextDecoder();
+    let tutto = "";
+    while (true) {
+      const { done, value } = await lettore.read();
+      if (done) break;
+      tutto += dec.decode(value, { stream: true });
+
+      // Il backend segnala le fonti con un marcatore in coda.
+      const i = tutto.indexOf("___FONTI___");
+      bolla.innerHTML = formatta(i === -1 ? tutto : tutto.slice(0, i).trimEnd());
+      conv.scrollTop = conv.scrollHeight;
+    }
+
+    const i = tutto.indexOf("___FONTI___");
+    if (i !== -1) {
+      const fonti = tutto.slice(i + 11).split("|").filter(Boolean);
+      const box = document.createElement("div");
+      box.className = "fonti";
+      // encodeURIComponent: se un nome file contenesse caratteri speciali,
+      // vanno codificati per finire in un indirizzo senza romperlo.
+      box.innerHTML = "fonti: " + fonti.map(f =>
+        `<a href="/api/documento/${encodeURIComponent(f)}" target="_blank"
+            rel="noopener" title="apri il documento originale"><code>${f}</code></a>`
+      ).join("");
+      bolla.appendChild(box);
+    }
+  } catch (e) {
+    bolla.textContent = "Errore di rete: il backend risponde? (" + e.message + ")";
+  } finally {
+    bolla.classList.remove("lampeggia");
+    campo.disabled = invia.disabled = false;
+    campo.focus();
+    aggiornaStato();
+  }
+}
+
+modulo.addEventListener("submit", e => {
+  e.preventDefault();
+  const t = campo.value.trim();
+  if (t) chiedi(t);
+});
+</script>
+</body>
+</html>

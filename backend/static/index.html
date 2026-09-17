@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Assistente documentale</title>
+<title>INABOX</title>
 <style>
   :root {
     --sfondo: #faf9f7;  --carta: #fff;     --bordo: #e4ded6;
-    --testo: #24211d;   --tenue: #6f6860;  --accento: #a35a32;
-    --utente: #efe9e1;  --ok: #3f7d68;     --ko: #b5543e;
+    --testo: #24211d;   --tenue: #6f6860;  --accento: #5E5E5E;
+    --utente: #efe9e1;  --ok: #3f7d68;     --ko: #5E5E5E;
   }
   * { box-sizing: border-box; }
   body {
@@ -80,7 +80,7 @@
 <body>
 
 <header>
-  <h1>Assistente documentale</h1>
+  <h1>INABOX</h1>
   <div id="stato">
     <span><i class="spia" id="s-modelli"></i>modelli</span>
     <span><i class="spia" id="s-qdrant"></i><span id="t-qdrant">documenti</span></span>
@@ -91,15 +91,7 @@
 <div id="conversazione">
   <div class="centro" id="centro">
     <div class="vuoto" id="vuoto">
-      <h2>Interroga i documenti aziendali</h2>
-      <p>Le risposte citano sempre il file da cui provengono.<br>
-         Se l'informazione non c'è, il sistema lo dichiara invece di inventarla.</p>
-      <div class="esempi">
-        <button>quanto pago 3 quadri QE-500 da rivenditore?</button>
-        <button>che DPI servono per lavorare in altezza?</button>
-        <button>entro quanto intervenite per un guasto bloccante?</button>
-        <button>qual è stato il fatturato nel 2024?</button>
-      </div>
+      <h2>chiedi a INABOX!</h2>
     </div>
   </div>
 </div>
@@ -109,8 +101,7 @@
     <input type="text" id="campo" placeholder="Scrivi una domanda..." autocomplete="off" autofocus>
     <button type="submit" id="invia">Invia</button>
   </form>
-  <div class="nota">Tutto in locale: nessun dato lascia questa macchina.
-    Su CPU una risposta richiede circa un minuto.</div>
+  <div class="nota">Il tuo assistente aziendale locale.</div>
 </footer>
 
 <script>
