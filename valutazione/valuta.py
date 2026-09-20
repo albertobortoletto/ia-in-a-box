@@ -90,7 +90,8 @@ def main() -> None:
             esito = "PERSO_RICERCA"   # non e' proprio entrato tra i candidati
             dettaglio = "il bi-encoder non l'ha pescato"
 
-        esiti.append({**d, "esito": esito, "migliore": migliore,
+        # float(): il punteggio arriva da numpy (float32) e json non lo sa scrivere.
+        esiti.append({**d, "esito": esito, "migliore": float(migliore),
                       "secondi": time.perf_counter() - t,
                       "trovato": sorted(fonti_finali)[:3], "dettaglio": dettaglio})
         print(f"  [{numero:2}/{len(domande)}] {esito:14} {d['domanda'][:58]:60} "
