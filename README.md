@@ -196,7 +196,40 @@ schema di quantizzazione e catalogo dei tensori.
 
 ### Aggiungere documenti propri
 
-Copia i file in `data\documenti_test\` e rilancia `ingest.py`.
+Copia i file in `data\documenti_test\` e rilancia `ingest.py`. La cartella si
+cambia dal `.env` (`CARTELLA_DOCUMENTI`): presso un cliente punta alla sua
+cartella di rete. Deve essere la stessa per `ingest.py` e per il backend,
+altrimenti i link nelle risposte non aprono niente.
+
+### Cartelle annidate
+
+La scansione e' **ricorsiva**, e il percorso e' informazione, non un ostacolo:
+
+- `fonte` e' il percorso **relativo** (`Clienti/Bianchi Costruzioni/2026/contratto.pdf`),
+  non il nome file: in un archivio vero i `contratto.pdf` sono decine;
+- il percorso ripulito va **in testa al chunk** per embedding e reranker
+  (`percorso_leggibile` in `search.py`): i nomi generici (`Documenti`,
+  `Condivisi`, `Archivio`...) vengono tolti e si tengono gli ultimi
+  `LIVELLI_PERCORSO` livelli;
+- le cartelle finiscono anche nel payload come lista (`cartelle`), indicizzata:
+  serviranno a **filtrare** la ricerca (solo un cliente, solo un anno);
+- cartelle nascoste e di sistema (`.git`, `node_modules`, `__pycache__`...) vengono saltate;
+- i documenti spariti dal disco vengono **rimossi dall'indice** a ogni esecuzione.
+
+Misurato su un chunk del contratto tipo (l'ART. 4, che non nomina nessun cliente),
+domanda "Che contratto abbiamo con Bianchi Costruzioni?":
+
+| Intestazione | Punteggio |
+|---|---|
+| nessuna | 0.0004 |
+| solo nome file | 0.0214 |
+| percorso completo grezzo | 0.8892 |
+| percorso ripulito | **0.9155** |
+| percorso ripulito, ma domanda su un **altro** cliente | 0.0006 |
+
+**Attenzione:** se un file e' archiviato nella cartella sbagliata, eredita il
+contesto sbagliato con un peso alto. Il contenuto deve poter contraddire il
+percorso: e' un caso da tenere nelle prove.
 
 Sui PDF: funzionano quelli con testo selezionabile (generati da Word, LaTeX,
 export digitali). Se il PDF e' la **scansione** di un foglio stampato, PyMuPDF
@@ -264,6 +297,36 @@ Due regole, entrambe introdotte correggendo difetti reali:
 
 `ingest.py` segnala comunque se un chunk supera il limite di token del modello:
 tabelle molto dense di numeri possono superarlo anche sotto i 1200 caratteri.
+
+### Intestazione di contesto
+
+Embedding e reranker leggono ogni chunk con in testa `Documento: <nome file>`
+(funzione `con_intestazione` in `search.py`). Un chunk preso da meta' documento
+non dice di chi o di cosa parla: la seconda pagina di un CV non ripete il nome,
+la terza di un contratto non ripete il cliente. Il reranker allora, giustamente,
+non lo collega a una domanda che li nomina. Misurato su "Cosa fa nella vita
+<persona>?": miglior punteggio da **0.07** (sotto soglia, "non trovato") a **0.33**.
+
+Il payload `testo` resta pulito. **Cambiare l'intestazione impone di reindicizzare.**
+
+### Espansione del contesto: l'informazione sparsa su piu' chunk
+
+Il reranker sceglie i chunk; all'LLM pero' si passa di piu' (`espandi_contesto`
+in `search.py`):
+
+| Documento | Cosa legge l'LLM |
+|---|---|
+| corto (<= `DOCUMENTO_INTERO_MAX_CHUNK`, default 6 chunk) | il documento **intero** |
+| lungo | i chunk trovati **+ `VICINI`** prima e dopo (default 1), i salti segnati con `[...]` |
+| oltre `BUDGET_CONTESTO` caratteri (default 12000) | solo i chunk trovati |
+
+Il collegamento tra chunk esiste gia' nel payload: `fonte` + `indice_chunk`. I
+vicini del chunk #5 sono #4 e #6 dello stesso file, letti con un filtro, senza
+ricerca vettoriale. Chunk consecutivi vengono uniti togliendo la sovrapposizione
+(verificato: la ricostruzione coincide col testo originale su tutti i documenti).
+
+L'espansione **non** cambia la decisione se rispondere: quella resta a reranker
+e soglia. Un documento entra nel prompt solo se almeno un suo chunk supera la soglia.
 
 ## Porte occupate
 

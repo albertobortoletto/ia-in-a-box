@@ -40,16 +40,20 @@ from rag import (  # noqa: E402
     costruisci_prompt,
 )
 from search import (  # noqa: E402
+    BUDGET_CONTESTO,
     CANDIDATI,
+    DOCUMENTO_INTERO_MAX_CHUNK,
     FINALI,
     NOME_COLLECTION,
     NOME_MODELLO_EMBEDDING,
     NOME_MODELLO_RERANKER,
     QDRANT_URL,
     SOGLIA_RILEVANZA,
+    VICINI,
+    espandi_contesto,
     recupera,
 )
-from modelli import CARTELLA_MODELLI, percorso_modello  # noqa: E402
+from modelli import CARTELLA_DOCUMENTI, CARTELLA_MODELLI, percorso_modello  # noqa: E402
 
 # Dopo search/modelli: la modalita' offline e' gia' impostata.
 from sentence_transformers import CrossEncoder, SentenceTransformer  # noqa: E402
@@ -60,8 +64,9 @@ from sentence_transformers import CrossEncoder, SentenceTransformer  # noqa: E40
 # e STATICI punta a static/, la pagina finisce su /frontend/ e "/" da' 404.
 STATICI = Path(__file__).parent / "static" / "frontend"
 
-# I documenti indicizzati: e' l'UNICA cartella da cui il backend consegna file.
-CARTELLA_DOCUMENTI = Path(__file__).parent.parent / "data" / "documenti_test"
+# I documenti indicizzati arrivano da modelli.py (CARTELLA_DOCUMENTI nel .env):
+# deve essere la STESSA cartella usata da ingest.py, sottocartelle comprese.
+# E' l'UNICA cartella da cui il backend consegna file.
 
 # Formati che il browser sa mostrare da solo.
 TIPI_VISUALIZZABILI = {
@@ -143,8 +148,12 @@ def stampa_configurazione(secondi: float) -> None:
     else:
         _riga("  collection", f"{NOME_COLLECTION} (non raggiungibile)")
 
+    _riga("  documenti", str(CARTELLA_DOCUMENTI),
+          "(sottocartelle comprese)" if CARTELLA_DOCUMENTI.is_dir() else "<- CARTELLA ASSENTE")
     _riga("  candidati -> finali", f"{CANDIDATI} -> {FINALI}")
     _riga("  soglia rilevanza", str(SOGLIA_RILEVANZA))
+    _riga("  espansione", f"intero fino a {DOCUMENTO_INTERO_MAX_CHUNK} chunk, "
+          f"altrimenti +-{VICINI} vicini", f"(max {BUDGET_CONTESTO} caratteri)")
     if SOGLIA_RILEVANZA > 0.5:
         avvisi.append(f"soglia {SOGLIA_RILEVANZA} molto alta: rischio di non "
                       "rispondere a domande legittime")
@@ -290,7 +299,10 @@ def gestisci_domanda(richiesta: RichiestaDomanda):
 
         # Le fonti vanno in fondo come riga separata, cosi' il frontend puo'
         # riconoscerle e mostrarle in modo diverso dal testo della risposta.
-        fonti = sorted({p.payload["fonte"] for p, _ in rilevanti})
+        # --- ESPANSIONE: l'LLM legge il documento intero (se corto) o i chunk
+        # trovati con i loro vicini, non solo i pezzi scelti dal reranker.
+        estratti = espandi_contesto(rilevanti, RISORSE["qdrant"])
+        fonti = sorted({e["fonte"] for e in estratti})
 
         # --- GENERAZIONE
         try:
@@ -298,7 +310,7 @@ def gestisci_domanda(richiesta: RichiestaDomanda):
                 model=NOME_MODELLO_LLM,
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": costruisci_prompt(testo, rilevanti)},
+                    {"role": "user", "content": costruisci_prompt(testo, estratti)},
                 ],
                 temperature=TEMPERATURA,
                 max_tokens=MAX_TOKEN,
@@ -319,28 +331,38 @@ def gestisci_domanda(richiesta: RichiestaDomanda):
     return StreamingResponse(genera(), media_type="text/plain; charset=utf-8")
 
 
-@app.get("/api/documento/{nome}")
-def apri_documento(nome: str):
+@app.get("/api/documento")
+def apri_documento(percorso_relativo: str):
     """
     Consegna il file sorgente citato in una risposta, per permettere all'utente
     di verificarlo di persona.
 
-    ATTENZIONE ALLA SICUREZZA: `nome` arriva dall'esterno e non e' affidabile.
-    Senza controlli, una richiesta tipo
-        /api/documento/..%2F..%2F..%2FWindows%2Fwin.ini
+    Il documento e' identificato dal suo percorso RELATIVO alla cartella dei
+    documenti ("Clienti/Bianchi Costruzioni/2026/contratto.pdf"): in un archivio
+    vero il solo nome file non basta, di "contratto.pdf" ce ne sono decine.
+    Arriva come parametro della query (?percorso_relativo=...) e non dentro
+    l'indirizzo, cosi' le "/" non vanno interpretate come rotte diverse.
+
+    ATTENZIONE ALLA SICUREZZA: quel valore arriva dall'esterno e non e'
+    affidabile. Senza controlli, una richiesta tipo
+        /api/documento?percorso_relativo=../../../Windows/win.ini
     lascerebbe scaricare qualsiasi file del server. Si chiama "path traversal"
     ed e' una delle vulnerabilita' piu' comuni.
 
-    Doppia difesa:
-      1. rifiuto i nomi che contengono separatori di percorso o "..";
+    Tripla difesa:
+      1. rifiuto i percorsi assoluti e quelli che contengono "..";
       2. risolvo il percorso assoluto e verifico che sia davvero DENTRO la
          cartella dei documenti (il controllo che conta: regge anche a
-         codifiche esotiche e a symlink).
+         codifiche esotiche e ai collegamenti simbolici);
+      3. consegno solo file veri (non cartelle, non dispositivi).
     """
-    if "/" in nome or "\\" in nome or ".." in nome:
-        raise HTTPException(status_code=400, detail="Nome file non valido")
+    nome = percorso_relativo.replace("\\", "/").strip("/")
+    candidato = Path(nome)
 
-    percorso = (CARTELLA_DOCUMENTI / nome).resolve()
+    if not nome or ".." in candidato.parts or candidato.is_absolute() or candidato.drive:
+        raise HTTPException(status_code=400, detail="Percorso non valido")
+
+    percorso = (CARTELLA_DOCUMENTI / candidato).resolve()
 
     if not percorso.is_relative_to(CARTELLA_DOCUMENTI.resolve()):
         raise HTTPException(status_code=400, detail="Percorso fuori dalla cartella")

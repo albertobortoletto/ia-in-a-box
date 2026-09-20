@@ -39,6 +39,16 @@ os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 # E' la stessa cartella che docker-compose monta dentro il container llm.
 CARTELLA_MODELLI = Path(os.getenv("CARTELLA_MODELLI", str(Path.home() / "dev" / "models")))
 
+# La radice dei documenti da indicizzare. Viene letta RICORSIVAMENTE: le
+# sottocartelle sono contesto prezioso (Clienti/Bianchi Costruzioni/2026/...),
+# non un ostacolo.
+# Presso un cliente qui ci sara' la sua cartella di rete, es.
+#     CARTELLA_DOCUMENTI=//server/Condivisi/Documenti
+# La usano ingest.py (per leggere) e il backend (per riconsegnare gli originali):
+# deve essere LA STESSA, altrimenti i link nelle risposte non funzionano.
+CARTELLA_DOCUMENTI = Path(
+    os.getenv("CARTELLA_DOCUMENTI", str(RADICE / "data" / "documenti_test")))
+
 
 def cartella_locale(nome: str) -> Path:
     """

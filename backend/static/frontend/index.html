@@ -82,9 +82,13 @@ function aggiungi(ruolo, testo) {
 // Il modello produce un po' di markdown (**grassetto**, `codice`). Lo rendo
 // leggibile, ma PRIMA neutralizzo l'HTML: il testo deriva dai documenti del
 // cliente, e un documento con dentro <script> non deve poter eseguire nulla.
+function escapeHtml(testo) {
+  return testo.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+              .replace(/"/g, "&quot;");
+}
+
 function formatta(testo) {
-  const sicuro = testo
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const sicuro = escapeHtml(testo);
   return sicuro
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/`([^`]+)`/g, "<code>$1</code>");
@@ -132,12 +136,21 @@ async function chiedi(testo) {
       const fonti = tutto.slice(i + 11).split("|").filter(Boolean);
       const box = document.createElement("div");
       box.className = "fonti";
-      // encodeURIComponent: se un nome file contenesse caratteri speciali,
-      // vanno codificati per finire in un indirizzo senza romperlo.
-      box.innerHTML = "fonti: " + fonti.map(f =>
-        `<a href="/api/documento/${encodeURIComponent(f)}" target="_blank"
-            rel="noopener" title="apri il documento originale"><code>${f}</code></a>`
-      ).join("");
+      // Le fonti sono percorsi relativi ("Clienti/Bianchi/2026/contratto.pdf"):
+      // mostro il nome del file, e la cartella come sottotitolo, perche' in un
+      // archivio vero i "contratto.pdf" sono decine.
+      // encodeURIComponent: le "/" e i caratteri speciali vanno codificati per
+      // finire nell'indirizzo senza romperlo.
+      // escapeHtml: il nome arriva dai file del cliente, non deve diventare HTML.
+      box.innerHTML = "fonti: " + fonti.map(f => {
+        const pezzi = f.split("/");
+        const nome = escapeHtml(pezzi.pop());
+        const cartella = escapeHtml(pezzi.join(" / "));
+        return `<a href="/api/documento?percorso_relativo=${encodeURIComponent(f)}"
+                   target="_blank" rel="noopener" title="${escapeHtml(f)}">` +
+               (cartella ? `<span class="cartella">${cartella} /</span>` : "") +
+               `<code>${nome}</code></a>`;
+      }).join("");
       bolla.appendChild(box);
     }
   } catch (e) {

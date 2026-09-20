@@ -36,16 +36,18 @@ from search import (  # noqa: E402
     NOME_COLLECTION,
     PREFISSO_DOCUMENTO,
     QDRANT_URL,
+    con_intestazione,
 )
 from search import NOME_MODELLO_EMBEDDING as NOME_MODELLO  # noqa: E402
-from modelli import percorso_modello  # noqa: E402
+from modelli import CARTELLA_DOCUMENTI, percorso_modello  # noqa: E402
 from lettori import FORMATI_OBSOLETI, FORMATI_SUPPORTATI, leggi_documento  # noqa: E402
 
 # Dopo search/modelli: la modalita' offline e' gia' impostata.
 from sentence_transformers import SentenceTransformer  # noqa: E402
 
-# Cartella da cui leggere i documenti.
-CARTELLA_DOCUMENTI = Path(__file__).parent.parent / "data" / "documenti_test"
+# Cartelle da non visitare: roba di sistema o di sviluppo, mai documenti.
+CARTELLE_IGNORATE = {".git", ".svn", "__pycache__", "node_modules", ".venv",
+                     "$recycle.bin", "system volume information"}
 
 # Dimensione dei pezzi (chunk) in caratteri. ~1200 caratteri sono circa 300 token.
 # Troppo piccolo -> perdi il contesto. Troppo grande -> il vettore diventa "sfocato"
@@ -155,6 +157,22 @@ def spezza_in_chunk(testo: str) -> list[str]:
 # STEP 3 - PREPARAZIONE DELLA COLLECTION SU QDRANT
 # ----------------------------------------------------------------------------
 
+def crea_indici_payload(client: QdrantClient) -> None:
+    """
+    Indici sui campi del payload usati nei filtri (non nella ricerca vettoriale):
+      - "fonte"        per cancellare tutti i chunk di un file quando lo si
+                       reindicizza, e per leggere i chunk di un documento
+      - "indice_chunk" per leggere i vicini di un chunk (espandi_contesto)
+    Senza indice Qdrant funziona lo stesso, ma scorre tutti i punti.
+    """
+    client.create_payload_index(NOME_COLLECTION, "fonte", PayloadSchemaType.KEYWORD)
+    client.create_payload_index(NOME_COLLECTION, "indice_chunk", PayloadSchemaType.INTEGER)
+    # "cartelle" e' una lista: Qdrant considera il filtro soddisfatto se UNO
+    # qualsiasi dei suoi elementi combacia. Cosi' si potra' cercare solo dentro
+    # "Bianchi Costruzioni" o solo dentro "2026".
+    client.create_payload_index(NOME_COLLECTION, "cartelle", PayloadSchemaType.KEYWORD)
+
+
 def prepara_collection(client: QdrantClient, dimensione_vettore: int) -> None:
     """
     Crea la collection se non esiste.
@@ -187,9 +205,9 @@ def prepara_collection(client: QdrantClient, dimensione_vettore: int) -> None:
             print("      python ingestion\\ingest.py")
             raise SystemExit(1)
 
-        # Idempotente: se l'indice esiste gia' Qdrant non fa nulla. Serve per le
-        # collection create prima che questo indice venisse introdotto.
-        client.create_payload_index(NOME_COLLECTION, "fonte", PayloadSchemaType.KEYWORD)
+        # Idempotente: se gli indici esistono gia' Qdrant non fa nulla. Serve per
+        # le collection create prima che venissero introdotti.
+        crea_indici_payload(client)
         print(f"[i] Collection '{NOME_COLLECTION}' gia' esistente, la riuso.")
         return
 
@@ -197,15 +215,58 @@ def prepara_collection(client: QdrantClient, dimensione_vettore: int) -> None:
         collection_name=NOME_COLLECTION,
         vectors_config=VectorParams(size=dimensione_vettore, distance=Distance.COSINE),
     )
-    # Indice sul campo "fonte": serve a cancellare velocemente tutti i chunk
-    # di un file quando lo si reindicizza.
-    client.create_payload_index(NOME_COLLECTION, "fonte", PayloadSchemaType.KEYWORD)
+    crea_indici_payload(client)
     print(f"[+] Creata collection '{NOME_COLLECTION}' (vettori da {dimensione_vettore} dim).")
 
 
 # ----------------------------------------------------------------------------
 # MAIN - orchestrazione dell'intera pipeline
 # ----------------------------------------------------------------------------
+
+def fonte_di(percorso: Path) -> str:
+    """
+    L'identificatore di un documento: il percorso RELATIVO alla cartella dei
+    documenti, sempre con "/" anche su Windows.
+
+        C:\\...\\documenti\\Clienti\\Bianchi Costruzioni\\2026\\contratto.pdf
+        ->  "Clienti/Bianchi Costruzioni/2026/contratto.pdf"
+
+    Relativo e non assoluto perche' l'archivio puo' cambiare posizione (o essere
+    una cartella di rete montata diversamente) senza invalidare l'indice.
+    Il nome file da solo non basterebbe: in un archivio vero i "contratto.pdf"
+    sono decine, in cartelle diverse, e sarebbero lo stesso documento per noi.
+    """
+    return percorso.relative_to(CARTELLA_DOCUMENTI).as_posix()
+
+
+def rimuovi_documenti_spariti(client: QdrantClient, fonti_presenti: set[str]) -> None:
+    """
+    Cancella i chunk dei documenti che non esistono piu' sul disco.
+
+    Senza questo, un file cancellato o spostato continuerebbe a comparire nelle
+    risposte: il sistema citerebbe un documento che l'utente non trova piu'.
+    (Scorre tutti i punti chiedendo solo il campo "fonte". Su archivi molto
+    grandi diventera' un passaggio da fare in modo piu' furbo.)
+    """
+    fonti_indicizzate, offset = set(), None
+    while True:
+        punti, offset = client.scroll(
+            collection_name=NOME_COLLECTION, limit=1000, offset=offset,
+            with_payload=["fonte"], with_vectors=False,
+        )
+        fonti_indicizzate.update(p.payload["fonte"] for p in punti)
+        if offset is None:
+            break
+
+    spariti = fonti_indicizzate - fonti_presenti
+    for fonte in sorted(spariti):
+        client.delete(
+            collection_name=NOME_COLLECTION,
+            points_selector=FilterSelector(filter=Filter(must=[
+                FieldCondition(key="fonte", match=MatchValue(value=fonte))
+            ])),
+        )
+        print(f"[-] {fonte}: non esiste piu' sul disco, chunk rimossi")
 
 def main() -> None:
     # --- Carico il modello di embedding dalla cartella locale.
@@ -220,8 +281,18 @@ def main() -> None:
     client = QdrantClient(url=QDRANT_URL)
     prepara_collection(client, dimensione_vettore)
 
-    # --- Leggo tutti i file supportati nella cartella.
-    tutti = [f for f in sorted(CARTELLA_DOCUMENTI.iterdir()) if f.is_file()]
+    # --- Leggo tutti i file supportati, SOTTOCARTELLE COMPRESE.
+    # rglob("*") scende ricorsivamente: in azienda i documenti stanno in alberi
+    # tipo Clienti/Bianchi Costruzioni/2026/Contratti/, e quell'albero e'
+    # informazione preziosa (vedi percorso_leggibile in search.py).
+    print(f"[.] Scansione di {CARTELLA_DOCUMENTI} (sottocartelle comprese)...")
+    tutti = sorted(
+        f for f in CARTELLA_DOCUMENTI.rglob("*")
+        if f.is_file()
+        # nessun pezzo del percorso deve essere una cartella da ignorare o nascosta
+        and not any(p.lower() in CARTELLE_IGNORATE or p.startswith(".")
+                    for p in f.relative_to(CARTELLA_DOCUMENTI).parts[:-1])
+    )
     file_da_processare = [f for f in tutti if f.suffix.lower() in FORMATI_SUPPORTATI]
 
     # Meglio dire cosa si scarta che ignorarlo in silenzio.
@@ -229,9 +300,9 @@ def main() -> None:
     for f in tutti:
         estensione = f.suffix.lower()
         if estensione in FORMATI_OBSOLETI:
-            print(f"[!] {f.name}: non letto - {FORMATI_OBSOLETI[estensione]}")
+            print(f"[!] {fonte_di(f)}: non letto - {FORMATI_OBSOLETI[estensione]}")
         elif estensione not in FORMATI_SUPPORTATI and not f.name.startswith("~$"):
-            print(f"[i] {f.name}: formato {estensione or '(nessuno)'} non gestito, ignorato")
+            print(f"[i] {fonte_di(f)}: formato {estensione or '(nessuno)'} non gestito, ignorato")
     file_da_processare = [f for f in file_da_processare if not f.name.startswith("~$")]
 
     if not file_da_processare:
@@ -243,15 +314,17 @@ def main() -> None:
     limite_token = modello.max_seq_length
 
     for percorso in file_da_processare:
+        fonte = fonte_di(percorso)
+
         # Un file rotto non deve fermare l'indicizzazione di tutti gli altri.
         try:
             testo = leggi_documento(percorso)
         except Exception as errore:
-            print(f"[!] {percorso.name}: impossibile leggerlo ({type(errore).__name__}: {errore})")
+            print(f"[!] {fonte}: impossibile leggerlo ({type(errore).__name__}: {errore})")
             continue
 
         if not testo.strip():
-            print(f"[!] {percorso.name}: nessun testo estratto (PDF scansionato? servira' OCR)")
+            print(f"[!] {fonte}: nessun testo estratto (PDF scansionato? servira' OCR)")
             continue
 
         pezzi = spezza_in_chunk(testo)
@@ -259,7 +332,9 @@ def main() -> None:
         # --- Trasformo i pezzi in vettori (questa e' l'operazione pesante).
         # Passo tutta la lista in una volta: sentence-transformers li elabora
         # in batch, molto piu' veloce che uno alla volta.
-        testi_con_prefisso = [PREFISSO_DOCUMENTO + p for p in pezzi]
+        # Il modello legge il chunk CON IL PERCORSO del documento in testa (vedi
+        # con_intestazione in search.py); nel payload resta il testo pulito.
+        testi_con_prefisso = [PREFISSO_DOCUMENTO + con_intestazione(fonte, p) for p in pezzi]
         vettori = modello.encode(testi_con_prefisso, show_progress_bar=False)
 
         # --- Costruisco i "punti" da inserire in Qdrant.
@@ -271,15 +346,21 @@ def main() -> None:
         for indice, (pezzo, vettore) in enumerate(zip(pezzi, vettori)):
             # ID deterministico: se rilanci lo script sullo stesso file, i punti
             # vengono SOVRASCRITTI invece che duplicati.
-            id_punto = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{percorso.name}:{indice}"))
+            id_punto = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{fonte}:{indice}"))
 
             punti.append(PointStruct(
                 id=id_punto,
                 vector=vettore.tolist(),
                 payload={
                     "testo": pezzo,
-                    "fonte": percorso.name,
+                    "fonte": fonte,
+                    # Le cartelle come lista, per poter filtrare la ricerca
+                    # ("solo dentro Bianchi Costruzioni", "solo il 2026").
+                    "cartelle": list(percorso.relative_to(CARTELLA_DOCUMENTI).parts[:-1]),
                     "indice_chunk": indice,
+                    # Quanti chunk ha il documento: serve a espandi_contesto per
+                    # decidere se passare all'LLM il documento intero.
+                    "totale_chunk": len(pezzi),
                 },
             ))
 
@@ -290,7 +371,7 @@ def main() -> None:
         client.delete(
             collection_name=NOME_COLLECTION,
             points_selector=FilterSelector(filter=Filter(must=[
-                FieldCondition(key="fonte", match=MatchValue(value=percorso.name))
+                FieldCondition(key="fonte", match=MatchValue(value=fonte))
             ])),
         )
         client.upsert(collection_name=NOME_COLLECTION, points=punti)
@@ -304,7 +385,10 @@ def main() -> None:
             if len(modello.tokenizer.tokenize(testo_chunk)) > limite_token
         )
         avviso = f"   [!] {troppo_lunghi} oltre {limite_token} token, troncati" if troppo_lunghi else ""
-        print(f"[+] {percorso.name}: {len(pezzi)} chunk indicizzati{avviso}")
+        print(f"[+] {fonte}: {len(pezzi)} chunk indicizzati{avviso}")
+
+    # I documenti cancellati dal disco vanno tolti anche dall'indice.
+    rimuovi_documenti_spariti(client, {fonte_di(f) for f in file_da_processare})
 
     print(f"\n[OK] Indicizzazione completata: {punti_totali} chunk totali in Qdrant.")
     print(f"     Controlla su http://localhost:6333/dashboard#/collections/{NOME_COLLECTION}")

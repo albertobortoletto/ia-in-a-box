@@ -57,7 +57,9 @@ body.chat-iniziata #conversazione { padding-bottom: 96px; }
          font-size: 12px; color: var(--tenue); }
 .fonti code { background: var(--sfondo); padding: 2px 7px; border-radius: 4px;
               margin-right: 6px; font-size: 11px; color: var(--accento); }
-.fonti a { text-decoration: none; }
+.fonti a { text-decoration: none; white-space: nowrap; }
+/* la cartella di provenienza: in un archivio vero il solo nome file e' ambiguo */
+.fonti .cartella { font-size: 10px; color: var(--tenue); margin-right: 3px; }
 .fonti a:hover code { background: var(--accento); color: #fff; }
 .lampeggia::after { content: "▋"; animation: b 1s steps(2) infinite; color: var(--accento); }
 @keyframes b { 50% { opacity: 0 } }

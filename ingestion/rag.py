@@ -7,7 +7,8 @@ Unisce tutto quello costruito finora e aggiunge l'ultimo pezzo, l'LLM.
        |-- bi-encoder ------> 20 candidati da Qdrant
        |-- cross-encoder ---> riordino
        |-- soglia ----------> se nessuno passa, NON si chiama l'LLM
-       |-- prompt ----------> system + chunk + domanda, concatenati
+       |-- espansione ------> documento intero, o chunk trovati + vicini
+       |-- prompt ----------> system + documenti + domanda, concatenati
        |-- LLM -------------> risposta in streaming
 
 Il punto architetturale: l'LLM viene raggiunto tramite un'API OpenAI-compatible.
@@ -28,6 +29,7 @@ from search import (
     QDRANT_URL,
     SOGLIA_RILEVANZA,
     FINALI,
+    espandi_contesto,
     recupera,
     registra_domanda,
 )
@@ -70,17 +72,23 @@ Se la domanda richiede un calcolo, mostra i passaggi.
 Rispondi in italiano, in modo conciso e professionale utile per il dipendente."""
 
 
-def costruisci_prompt(domanda: str, chunk_rilevanti: list) -> str:
+def costruisci_prompt(domanda: str, estratti: list[dict]) -> str:
     """
-    Assembla il messaggio utente: documenti recuperati + domanda.
+    Assembla il messaggio utente: pezzi di documento + domanda.
+
+    `estratti` arriva da espandi_contesto: un elemento per documento, gia' con i
+    chunk vicini uniti e la sovrapposizione tolta.
 
     Non c'e' nessuna API speciale per il RAG: e' concatenazione di stringhe.
     Tutta la "magia" sta in cosa ci metti dentro e in che ordine.
     """
     blocchi = []
-    for punto, _ in chunk_rilevanti:
+    for estratto in estratti:
+        # Il nome del file resta da solo tra quadre: e' il formato che il system
+        # prompt chiede di usare nelle citazioni. La descrizione dice all'LLM se
+        # sta leggendo tutto il documento o solo una parte.
         blocchi.append(
-            f"[{punto.payload['fonte']}]\n{punto.payload['testo']}"
+            f"[{estratto['fonte']}] ({estratto['descrizione']})\n{estratto['testo']}"
         )
 
     documenti = "\n\n---\n\n".join(blocchi)
@@ -122,13 +130,20 @@ def rispondi(domanda: str) -> None:
               "nei documenti aziendali.")
         return
 
-    print(f"\nContesto: {len(rilevanti)} chunk sopra soglia")
+    print(f"\nTrovati: {len(rilevanti)} chunk sopra soglia")
     for punto, punteggio in rilevanti:
         print(f"  [{punteggio:.4f}] {punto.payload['fonte']} "
               f"#{punto.payload['indice_chunk']}")
 
+    # --- ESPANSIONE: dai chunk trovati ai pezzi di documento da far leggere
+    estratti = espandi_contesto(rilevanti, qdrant)
+    print("\nPassati all'LLM:")
+    for estratto in estratti:
+        print(f"  {estratto['fonte']}: {estratto['descrizione']} "
+              f"({len(estratto['testo'])} caratteri)")
+
     # --- COSTRUZIONE DEL PROMPT
-    prompt_utente = costruisci_prompt(domanda, rilevanti)
+    prompt_utente = costruisci_prompt(domanda, estratti)
     caratteri = len(SYSTEM_PROMPT) + len(prompt_utente)
     print(f"\nPrompt: ~{caratteri} caratteri (~{caratteri // 4} token)")
 

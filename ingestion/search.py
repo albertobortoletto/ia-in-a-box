@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from modelli import RADICE, percorso_modello  # noqa: E402
 
 from qdrant_client import QdrantClient  # noqa: E402
+from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue  # noqa: E402
 from sentence_transformers import CrossEncoder, SentenceTransformer  # noqa: E402
 
 # Storico delle domande poste: lo scrive search.py, lo rilegge visualizza.py.
@@ -105,6 +106,82 @@ FINALI = int(os.getenv("FINALI", "5"))
 # domande legittime; abbassarla = piu' rumore nel prompt.
 SOGLIA_RILEVANZA = float(os.getenv("SOGLIA_RILEVANZA", "0.1"))
 
+# --- ESPANSIONE DEL CONTESTO (vedi espandi_contesto)
+# Il reranker trova i chunk; all'LLM pero' si passano anche quelli intorno, perche'
+# un'informazione puo' essere sparsa su piu' chunk dello stesso documento.
+#
+# Documenti con al massimo questo numero di chunk (~1200 caratteri l'uno) vengono
+# passati INTERI: un CV, un verbale, un listino breve.
+DOCUMENTO_INTERO_MAX_CHUNK = int(os.getenv("DOCUMENTO_INTERO_MAX_CHUNK", "6"))
+# Nei documenti piu' lunghi si aggiungono, a ogni chunk trovato, questi vicini
+# prima e dopo (1 = il precedente e il successivo).
+VICINI = int(os.getenv("VICINI", "1"))
+# Tetto al testo dei documenti nel prompt, in caratteri. Deve stare nella finestra
+# di contesto dell'LLM insieme a system prompt, domanda e risposta:
+#     8192 token - 1000 di risposta - ~300 di istruzioni  ->  ~6900 token liberi
+#     12000 caratteri di italiano sono ~3500-4000 token: margine ampio.
+# Con CONTESTO piu' grande (Mac mini, server) si puo' alzare.
+BUDGET_CONTESTO = int(os.getenv("BUDGET_CONTESTO", "12000"))
+
+
+# Nomi di cartella che non dicono nulla su cosa c'e' dentro: vanno tolti
+# dall'intestazione, altrimenti diluiscono il chunk con parole inutili.
+# Da estendere sul campo, guardando l'albero del cliente.
+CARTELLE_GENERICHE = {
+    "documenti", "documenti condivisi", "condivisi", "condivisa", "archivio",
+    "archivio generale", "scansioni", "varie", "nuova cartella", "temp", "tmp",
+    "da sistemare", "desktop", "download", "downloads", "file", "files",
+    "dati", "data", "generale", "materiale",
+}
+
+# Quanti livelli di cartella tenere (i piu' vicini al file: sono i piu' specifici).
+LIVELLI_PERCORSO = int(os.getenv("LIVELLI_PERCORSO", "3"))
+
+
+def percorso_leggibile(fonte: str) -> str:
+    """
+    Da percorso relativo a intestazione leggibile:
+
+        Clienti/Bianchi Costruzioni/2026/Contratti/contratto.pdf
+        -> "Clienti > Bianchi Costruzioni > 2026 > Contratti > contratto.pdf"
+
+    In un archivio aziendale LA CARTELLA DICE CIO' CHE IL DOCUMENTO DA' PER
+    SCONTATO: il contratto tipo non ripete il nome del cliente, perche' chi lo
+    apre sa gia' dove si trova. Il modello no, se non glielo diciamo.
+
+    Misurato su un chunk del contratto tipo (l'ART. 4, che non nomina nessun
+    cliente) con la domanda "Che contratto abbiamo con Bianchi Costruzioni?":
+        senza intestazione        0.0004
+        solo nome file            0.0214
+        con il percorso ripulito  0.9155
+    e con il cliente SBAGLIATO resta 0.0006: e' informazione, non rumore.
+    """
+    parti = [p for p in fonte.replace("\\", "/").split("/") if p]
+    if not parti:
+        return fonte
+    cartelle = [p for p in parti[:-1] if p.strip().lower() not in CARTELLE_GENERICHE]
+    return " > ".join(cartelle[-LIVELLI_PERCORSO:] + [parti[-1]])
+
+
+def con_intestazione(fonte: str, testo: str) -> str:
+    """
+    Il testo di un chunk COME LO LEGGONO I MODELLI (embedding e reranker).
+
+    Un chunk estratto da meta' documento non sa da dove viene: la seconda pagina
+    di un CV non ripete il nome della persona, la terza di un contratto non
+    ripete il cliente. Il reranker allora, giustamente, non collega quel testo a
+    una domanda che nomina la persona o il cliente ("Cosa fa Mario Rossi?").
+    Mettendo in testa il nome del documento, ogni chunk porta con se' il contesto.
+
+    Misurato sul CV di prova: miglior punteggio da 0.07 a 0.33.
+
+    L'intestazione NON viene salvata nel payload "testo": l'LLM riceve gia' la
+    fonte a parte, e l'utente non deve vederla ripetuta.
+    ATTENZIONE: ingest.py e recupera() devono usare la STESSA funzione, e
+    cambiarla impone di reindicizzare.
+    """
+    return f"Documento: {percorso_leggibile(fonte)}\n\n{testo}"
+
 
 def recupera(domanda: str, embedder, reranker, client) -> list:
     """
@@ -133,12 +210,139 @@ def recupera(domanda: str, embedder, reranker, client) -> list:
     # Costruisco le coppie (domanda, testo_del_chunk). Il testo lo prendo dal
     # payload: il vettore a questo punto ha esaurito il suo compito e viene
     # scartato. Il cross-encoder legge il TESTO, non i numeri.
-    coppie = [(domanda, punto.payload["testo"]) for punto in candidati]
+    coppie = [
+        (domanda, con_intestazione(punto.payload["fonte"], punto.payload["testo"]))
+        for punto in candidati
+    ]
 
     # Un forward pass per coppia, elaborati in batch.
     punteggi = reranker.predict(coppie)
 
     return sorted(zip(candidati, punteggi), key=lambda c: c[1], reverse=True)
+
+
+# ---------------------------------------------------------------------------
+# ESPANSIONE DEL CONTESTO: dai chunk trovati ai pezzi di documento da leggere
+# ---------------------------------------------------------------------------
+# Il COLLEGAMENTO tra i chunk esiste gia' nel payload, senza bisogno di archi o
+# grafi: ogni chunk ha "fonte" (il file) e "indice_chunk" (la posizione). I vicini
+# del chunk #3 di un file sono i chunk #2 e #4 dello stesso file, e Qdrant li
+# restituisce con un filtro su quei due campi, senza nessuna ricerca vettoriale.
+#
+# Quindi il reranker decide SE un documento e' pertinente e DOVE guardare;
+# l'espansione decide QUANTO testo di quel documento far leggere all'LLM.
+
+def _unisci_consecutivi(testi: list[str]) -> str:
+    """
+    Unisce chunk consecutivi dello stesso documento togliendo la sovrapposizione.
+
+    ingest.py fa ripartire ogni chunk dagli ultimi blocchi interi del precedente:
+    affiancandoli cosi' come sono, quei blocchi comparirebbero due volte.
+    Cerco quindi la coda piu' lunga del testo accumulato che coincide con
+    l'inizio del chunk successivo, e la salto.
+    """
+    blocchi = testi[0].split("\n\n")
+    for testo in testi[1:]:
+        nuovi = testo.split("\n\n")
+        k = min(len(blocchi), len(nuovi) - 1)
+        while k > 0 and blocchi[-k:] != nuovi[:k]:
+            k -= 1
+        blocchi.extend(nuovi[k:])
+    return "\n\n".join(blocchi)
+
+
+def _componi(testi_per_indice: dict[int, str]) -> str:
+    """
+    Da {indice: testo} al testo da mettere nel prompt: i chunk consecutivi
+    vengono uniti, i salti segnalati con [...] (l'LLM deve sapere che li' manca
+    un pezzo di documento, e non leggere due paragrafi lontani come contigui).
+    """
+    tratti, tratto, precedente = [], [], None
+    for indice in sorted(testi_per_indice):
+        if precedente is not None and indice != precedente + 1:
+            tratti.append(_unisci_consecutivi(tratto))
+            tratto = []
+        tratto.append(testi_per_indice[indice])
+        precedente = indice
+    if tratto:
+        tratti.append(_unisci_consecutivi(tratto))
+    return "\n\n[...]\n\n".join(tratti)
+
+
+def _leggi_chunk(client, fonte: str, indici: set[int]) -> dict[int, str]:
+    """Legge da Qdrant i chunk indicati di un documento, per filtro sul payload."""
+    punti, _ = client.scroll(
+        collection_name=NOME_COLLECTION,
+        scroll_filter=Filter(must=[
+            FieldCondition(key="fonte", match=MatchValue(value=fonte)),
+            FieldCondition(key="indice_chunk", match=MatchAny(any=sorted(indici))),
+        ]),
+        limit=len(indici),
+        with_payload=True,
+        with_vectors=False,      # servono i testi, non i vettori
+    )
+    return {p.payload["indice_chunk"]: p.payload["testo"] for p in punti}
+
+
+def espandi_contesto(rilevanti: list, client) -> list[dict]:
+    """
+    Riceve i chunk che hanno superato soglia e reranking, e restituisce i PEZZI DI
+    DOCUMENTO da passare all'LLM, uno per file, nell'ordine di rilevanza:
+
+        {"fonte": ..., "testo": ..., "descrizione": "documento completo, 4 parti"}
+
+    Per ogni documento:
+      - corto (<= DOCUMENTO_INTERO_MAX_CHUNK chunk)  -> tutto il documento
+      - lungo                                        -> chunk trovati + VICINI
+      - se sfora BUDGET_CONTESTO                     -> solo i chunk trovati
+      - se sfora ancora                              -> documento saltato
+
+    NON cambia la decisione se rispondere: quella resta al reranker e alla soglia.
+    Un documento entra nel prompt solo se almeno un suo chunk e' stato trovato.
+    """
+    # Raggruppo per documento, mantenendo l'ordine del reranker: il primo
+    # documento e' quello col chunk migliore, e ha la precedenza sul budget.
+    per_documento: dict[str, list] = {}
+    for punto, _ in rilevanti:
+        per_documento.setdefault(punto.payload["fonte"], []).append(punto)
+
+    estratti, usati = [], 0
+    for fonte, trovati in per_documento.items():
+        testi_trovati = {p.payload["indice_chunk"]: p.payload["testo"] for p in trovati}
+        # Assente negli indici creati prima di questa modifica: si ripiega sui vicini.
+        totale = trovati[0].payload.get("totale_chunk")
+
+        if totale is not None and totale <= DOCUMENTO_INTERO_MAX_CHUNK:
+            voluti = set(range(totale))
+        else:
+            voluti = {
+                vicino
+                for indice in testi_trovati
+                for vicino in range(indice - VICINI, indice + VICINI + 1)
+                if vicino >= 0 and (totale is None or vicino < totale)
+            }
+
+        testi = _leggi_chunk(client, fonte, voluti) if voluti != set(testi_trovati) else testi_trovati
+        testi.update(testi_trovati)   # i trovati ci sono di sicuro, anche se la lettura fallisse
+        testo = _componi(testi)
+
+        if usati + len(testo) > BUDGET_CONTESTO and len(testi) > len(testi_trovati):
+            testi = testi_trovati     # ripiego: solo cio' che il reranker ha scelto
+            testo = _componi(testi)
+        if usati + len(testo) > BUDGET_CONTESTO and estratti:
+            continue                  # non ci sta nemmeno cosi'; un documento piu' corto forse si'
+
+        indici = sorted(testi)
+        if totale is not None and len(indici) == totale:
+            descrizione = f"documento completo, {totale} parti"
+        else:
+            parti = ", ".join(str(i + 1) for i in indici)
+            descrizione = f"estratto: parti {parti}" + (f" di {totale}" if totale else "")
+
+        estratti.append({"fonte": fonte, "testo": testo, "descrizione": descrizione})
+        usati += len(testo)
+
+    return estratti
 
 
 def cerca(domanda: str) -> None:
