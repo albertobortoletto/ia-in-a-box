@@ -1,12 +1,22 @@
 services:
   qdrant:
-    image: qdrant/qdrant:latest
+    # Versione FISSATA, non "latest": con latest un semplice riavvio puo'
+    # scaricare una versione nuova che legge i dati in modo diverso. Su una
+    # macchina consegnata la versione si cambia solo di proposito, dopo averla provata.
+    image: qdrant/qdrant:v1.19.1
     container_name: qdrant
     ports:
       - "6333:6333"   # API REST/gRPC di Qdrant
       - "6334:6334"   # porta gRPC interna
     volumes:
-      - ./qdrant_storage:/qdrant/storage   # salva i dati anche se il container si ferma
+      # Volume Docker con nome, NON una cartella del progetto.
+      # Prima era ./qdrant_storage, cioe' dentro OneDrive: Qdrant avvisava
+      # "Unrecognized filesystem - cannot guarantee data safety" e la collection
+      # da 10.000 documenti si e' corrotta (settembre 2026). Un database non deve
+      # mai stare in una cartella sincronizzata o montata da Windows: il volume
+      # vive nel file system Linux di Docker, dove Qdrant e' progettato per girare.
+      # Contenuto rigenerabile: se si perde, si rilancia ingest.py.
+      - qdrant_dati:/qdrant/storage
     restart: unless-stopped
 
   llm:
@@ -37,3 +47,9 @@ services:
 #   -t 8     thread CPU da usare (non c'e' GPU su questa macchina)
 #   --jinja  usa il chat template incluso nel GGUF, necessario perche'
 #            /v1/chat/completions formatti correttamente i messaggi
+
+# Volumi con nome: Docker li gestisce dentro il proprio file system Linux.
+#   docker volume inspect ver01_qdrant_dati    dove sta e quanto e' grande
+#   docker compose down -v                      ATTENZIONE: cancella anche l'indice
+volumes:
+  qdrant_dati:

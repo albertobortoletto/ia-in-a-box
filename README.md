@@ -53,10 +53,12 @@ docker compose up -d
 Dopo il passo 2 la macchina puo' essere scollegata da internet: tutto il resto
 funziona offline (vedi "Funzionamento offline").
 
-Il progetto sta in OneDrive, quindi `.venv\` (~1 GB) e `qdrant_storage\` vengono
-sincronizzati. Se in futuro dovessero comparire conflitti di sincronizzazione o
-errori di file bloccati, sono queste due cartelle la causa: entrambe sono
-rigenerabili (la prima con `pip install -r`, la seconda rilanciando `ingest.py`).
+Il progetto sta in OneDrive, quindi `.venv\` (~1 GB) viene sincronizzato. E'
+rigenerabile con `pip install -r requirements.txt`.
+
+I dati di Qdrant **non** stanno piu' nel progetto: vivono nel volume Docker
+`qdrant_dati` (vedi "Note operative"). Prima stavano in `qdrant_storage\`, dentro
+OneDrive, e la collection da 10.000 documenti si e' corrotta.
 
 ### Con GPU NVIDIA
 
@@ -417,9 +419,20 @@ Attenzione: cambiare la porta nel messaggio stampato all'avvio non basta, e'
 - **Cambiare modello di embedding** implica ricreare la collection: la
   dimensione dei vettori e' fissata alla creazione (384 per e5-small, 1024 per
   bge-m3). Vettori di dimensione diversa vengono rifiutati.
-- **I dati di Qdrant** stanno in `qdrant_storage/` dentro il progetto e
-  sopravvivono a `docker compose down`. Per ripartire puliti basta cancellare
-  la cartella e rilanciare `ingest.py`.
+- **I dati di Qdrant** stanno nel volume Docker `qdrant_dati`, non in una
+  cartella del progetto. Sopravvivono a `docker compose down` e ai riavvii; li
+  cancella solo `docker compose down -v`. Sono rigenerabili: per ripartire puliti
+  si cancella la collection e si rilancia `ingest.py`.
+
+  Perche' non una cartella: con `./qdrant_storage` montata da Windows dentro
+  OneDrive, Qdrant avvisava *"Unrecognized filesystem - cannot guarantee data
+  safety"*, e la collection da 10.000 documenti si e' corrotta (l'indice del campo
+  `cartelle` illeggibile: Qdrant andava in crash all'avvio, trascinando giu' anche
+  le altre collection). **Regola per l'appliance: il database su un disco locale
+  del sistema Linux, mai su cartelle sincronizzate o di rete.**
+- **La versione di Qdrant e' fissata** (`qdrant/qdrant:v1.19.1`), non `latest`:
+  un riavvio non deve poter cambiare versione da solo. Si aggiorna di proposito,
+  dopo averla provata.
 - **Reindicizzare un file e' sicuro**: prima di inserire i nuovi chunk, `ingest.py`
   cancella tutti quelli esistenti con la stessa `fonte` (c'e' un indice su quel
   campo). Niente duplicati e niente chunk orfani, anche se il documento si
@@ -578,9 +591,11 @@ Il backend lo conferma all'avvio: `modalita' offline: SI`.
 
 ### Attenzione: questa macchina di sviluppo NON e' air-gapped
 
-Il progetto sta dentro OneDrive, quindi `data\` (i documenti) e
-`qdrant_storage\` (i vettori **e il testo integrale di ogni chunk** nel payload)
-vengono sincronizzati sui server Microsoft.
+Il progetto sta dentro OneDrive, quindi `data\` (i documenti) viene
+sincronizzato sui server Microsoft. L'indice di Qdrant (i vettori **e il testo
+integrale di ogni chunk**) ora sta nel volume Docker, fuori da OneDrive; la vecchia
+cartella `qdrant_storage\` pero' esiste ancora con il suo contenuto, finche' non
+viene cancellata.
 
 Irrilevante sui documenti finti di test. Ma prima di indicizzare documenti reali
 di un cliente o dati personali, spostare il progetto fuori da OneDrive: caricarli
