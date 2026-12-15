@@ -29,8 +29,9 @@ from search import (
     QDRANT_URL,
     SOGLIA_RILEVANZA,
     FINALI,
+    descrivi_analisi,
     espandi_contesto,
-    recupera,
+    recupera_con_regole,
     registra_domanda,
 )
 from modelli import percorso_modello  # noqa: E402
@@ -109,7 +110,8 @@ def rispondi(domanda: str) -> None:
     qdrant = QdrantClient(url=QDRANT_URL)
 
     # --- RETRIEVAL (identico a search.py: e' la stessa funzione)
-    riordinati = recupera(domanda, embedder, reranker, qdrant)
+    riordinati, analisi = recupera_con_regole(domanda, embedder, reranker, qdrant)
+    print(descrivi_analisi(analisi))
     if not riordinati:
         print("Collection vuota: lancia prima ingest.py")
         return

@@ -1,0 +1,3 @@
+# INABOX e' uno strumento interno: non deve finire in nessun indice.
+User-agent: *
+Disallow: /

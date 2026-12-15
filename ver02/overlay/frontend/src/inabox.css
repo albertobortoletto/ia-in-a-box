@@ -1,0 +1,295 @@
+/* ===========================================================================
+   TEMA INABOX
+   ===========================================================================
+   Ridefinisce le variabili di tema di AnythingLLM con la tavolozza della
+   ver01. Viene caricato DOPO index.css (vedi la modifica "tema-inabox" in
+   patch/patches.js): stessa specificita', quindi vince l'ultimo.
+
+   PERCHE' NON SI MODIFICA index.css
+   ---------------------------------
+   index.css e' lungo 1200 righe e cambia a ogni versione di AnythingLLM.
+   Tutti i colori dell'interfaccia passano pero' da un centinaio di variabili
+   CSS dichiarate in cima: ridefinirle da un file separato ottiene lo stesso
+   risultato visivo e sopravvive agli aggiornamenti.
+
+   LA TAVOLOZZA (dalla ver01)
+   --------------------------
+     --testo    #24211d   grigio caldo quasi nero: meno duro del nero puro
+     --tenue    #6f6860   testo secondario
+     --accento  #5e5e5e   bottoni e stati attivi. Volutamente neutro: un
+                          assistente aziendale non deve sembrare un giocattolo
+     --ok       #3f7d68   verde spento per gli stati positivi
+     --utente   #d3d3d3   fondo del messaggio dell'utente
+
+   AnythingLLM nasce scuro con accenti ciano (#46c8ff). INABOX e' chiaro,
+   neutro e con un solo accento: e' la differenza fra "prodotto per
+   sviluppatori" e "strumento che sta sulla scrivania di un impiegato".
+   =========================================================================== */
+
+:root {
+  /* --- marchio ---------------------------------------------------------- */
+  --inabox-accento: #5e5e5e;
+  --inabox-accento-chiaro: #7a7a7a;
+  --inabox-ok: #3f7d68;
+  --inabox-testo: #24211d;
+  --inabox-tenue: #6f6860;
+  --inabox-utente: #d3d3d3;
+}
+
+/* ---------------------------------------------------------------------------
+   TEMA SCURO (il ":root" di AnythingLLM)
+   Chi lavora la sera, o chi ha il Mac in tema scuro, non deve ritrovarsi con
+   un'interfaccia sbiancata: il tema scuro resta, ma nella stessa famiglia di
+   grigi caldi del chiaro, non nel blu-nero originale.
+   --------------------------------------------------------------------------- */
+:root {
+  --theme-loader: #efece8;
+
+  --theme-bg-primary: #1a1918;
+  --theme-bg-secondary: #232120;
+  --theme-bg-sidebar: #141312;
+  --theme-bg-container: #1a1918;
+  --theme-bg-chat: #232120;
+  --theme-bg-chat-input: #2d2b29;
+  --theme-popup-menu-bg: #141312;
+
+  --theme-text-primary: #f2efec;
+  --theme-text-secondary: rgba(242, 239, 236, 0.6);
+  --theme-placeholder: #7d7671;
+
+  --theme-sidebar-item-default: rgba(255, 255, 255, 0.06);
+  --theme-sidebar-item-selected: rgba(255, 255, 255, 0.16);
+  --theme-sidebar-item-hover: #332f2c;
+  --theme-sidebar-subitem-default: rgba(255, 255, 255, 0.04);
+  --theme-sidebar-subitem-selected: rgba(255, 255, 255, 0.1);
+  --theme-sidebar-subitem-hover: rgba(255, 255, 255, 0.08);
+  --theme-sidebar-thread-selected: rgba(255, 255, 255, 0.08);
+  --theme-sidebar-border: rgba(255, 255, 255, 0.1);
+  --theme-sidebar-item-workspace-active: #ffffff;
+  --theme-sidebar-item-workspace-inactive: rgba(255, 255, 255, 0.65);
+  --theme-sidebar-footer-icon: rgba(255, 255, 255, 0.08);
+  --theme-sidebar-footer-icon-fill: #f2efec;
+  --theme-sidebar-footer-icon-hover: rgba(255, 255, 255, 0.18);
+
+  --theme-chat-input-border: #4a4643;
+  --theme-action-menu-bg: #2d2b29;
+  --theme-action-menu-item-hover: rgba(255, 255, 255, 0.08);
+  --theme-settings-input-bg: #141312;
+  --theme-settings-input-placeholder: rgba(255, 255, 255, 0.45);
+  --theme-settings-input-active: rgba(255, 255, 255, 0.2);
+  --theme-settings-input-text: #f2efec;
+  --theme-modal-border: #3b3835;
+
+  /* Nel tema scuro il grigio dell'accento sparirebbe sul fondo: si usa il
+     verde della stessa famiglia, che e' gia' il colore degli stati "ok". */
+  --theme-button-primary: #5c9c86;
+  --theme-button-primary-hover: #4a8370;
+  --theme-button-cta: #5c9c86;
+
+  --theme-file-row-even: #1a1918;
+  --theme-file-row-odd: #232120;
+  --theme-file-row-selected-even: rgba(92, 156, 134, 0.22);
+  --theme-file-row-selected-odd: rgba(92, 156, 134, 0.12);
+  --theme-file-picker-hover: rgba(92, 156, 134, 0.18);
+
+  --theme-home-text: #f2efec;
+  --theme-home-text-secondary: #a39c95;
+  --theme-home-bg-card: #232120;
+  --theme-home-bg-button: #2d2b29;
+  --theme-home-border: rgba(255, 255, 255, 0.16);
+  --theme-home-button-primary: #5c9c86;
+  --theme-home-button-primary-hover: rgba(92, 156, 134, 0.88);
+  --theme-home-button-secondary: #2d2b29;
+  --theme-home-button-secondary-hover: rgba(92, 156, 134, 0.14);
+  --theme-home-button-secondary-text: #f2efec;
+  --theme-home-button-secondary-hover-text: #7dc0a8;
+  --theme-home-button-secondary-border: #4a4643;
+  --theme-home-button-secondary-border-hover: #5c9c86;
+  --theme-home-update-card-bg: #232120;
+  --theme-home-update-card-hover: #2d2b29;
+  --theme-home-update-source: #7dc0a8;
+
+  --theme-checklist-item-bg: #2a3733;
+  --theme-checklist-item-bg-hover: #354741;
+  --theme-checklist-item-text: #bfe3d6;
+  --theme-checklist-item-completed-bg: #2f3d38;
+  --theme-checklist-item-completed-text: #9fe0c7;
+  --theme-checklist-checkbox-fill: #9fe0c7;
+  --theme-checklist-checkbox-text: #2f3d38;
+  --theme-checklist-item-hover: #5c9c86;
+  --theme-checklist-checkbox-border: #f2efec;
+  --theme-checklist-button-border: #5c9c86;
+  --theme-checklist-button-text: #7dc0a8;
+  --theme-checklist-button-hover-bg: rgba(92, 156, 134, 0.2);
+  --theme-checklist-button-hover-border: rgba(92, 156, 134, 0.8);
+
+  --theme-attachment-bg: #232120;
+  --theme-attachment-error-bg: rgba(180, 35, 24, 0.4);
+  --theme-attachment-success-bg: #232120;
+  --theme-attachment-text: #f2efec;
+  --theme-attachment-text-secondary: rgba(242, 239, 236, 0.8);
+  --theme-attachment-icon: #f2efec;
+  --theme-attachment-icon-spinner: #7dc0a8;
+  --theme-attachment-icon-spinner-bg: #2d2b29;
+
+  --theme-button-text: #a39c95;
+  --theme-button-code-hover-text: #7dc0a8;
+  --theme-button-code-hover-bg: #2a3733;
+}
+
+/* ---------------------------------------------------------------------------
+   TEMA CHIARO - e' il tema INABOX vero e proprio, quello della ver01.
+   --------------------------------------------------------------------------- */
+[data-theme="light"] {
+  --theme-loader: #24211d;
+
+  --theme-bg-primary: #ffffff;
+  --theme-bg-secondary: #ffffff;
+  --theme-bg-sidebar: #f4f3f1;
+  --theme-bg-container: #faf9f8;
+  --theme-bg-chat: #ffffff;
+  --theme-bg-chat-input: #f1efed;
+  --theme-popup-menu-bg: #ffffff;
+
+  --theme-text-primary: #24211d;
+  --theme-text-secondary: #6f6860;
+  --theme-placeholder: #9c948b;
+
+  --theme-sidebar-item-default: #ffffff;
+  --theme-sidebar-item-selected: #ffffff;
+  --theme-sidebar-item-hover: #e8e5e1;
+  --theme-sidebar-item-text-inactive: #6f6860;
+  --theme-sidebar-item-text-active: #24211d;
+  --theme-sidebar-item-workspace-active: #24211d;
+  --theme-sidebar-item-workspace-inactive: #6f6860;
+  --theme-sidebar-subitem-default: transparent;
+  --theme-sidebar-subitem-selected: #e8e5e1;
+  --theme-sidebar-subitem-hover: #eeebe7;
+  --theme-sidebar-thread-selected: #ffffff;
+  --theme-sidebar-border: #e2ded9;
+  --theme-sidebar-footer-icon: #ffffff;
+  --theme-sidebar-footer-icon-fill: #5e5e5e;
+  --theme-sidebar-footer-icon-hover: #e2ded9;
+
+  --theme-chat-input-border: #d8d3cd;
+  --theme-action-menu-bg: #f4f3f1;
+  --theme-action-menu-item-hover: rgba(36, 33, 29, 0.07);
+  --theme-settings-input-bg: #f4f3f1;
+  --theme-settings-input-placeholder: rgba(36, 33, 29, 0.45);
+  --theme-settings-input-active: rgba(36, 33, 29, 0.2);
+  --theme-settings-input-text: #24211d;
+  --theme-modal-border: #e2ded9;
+
+  --theme-button-primary: #5e5e5e;
+  --theme-button-primary-hover: #474747;
+  --theme-button-cta: #5e5e5e;
+
+  --theme-file-row-even: #faf9f8;
+  --theme-file-row-odd: #f1efed;
+  --theme-file-row-selected-even: #d3d3d3;
+  --theme-file-row-selected-odd: #dcdcdc;
+  --theme-file-picker-hover: #e8e5e1;
+
+  --theme-home-text: #24211d;
+  --theme-home-text-secondary: #6f6860;
+  --theme-home-bg-card: #f4f3f1;
+  --theme-home-bg-button: #f1efed;
+  --theme-home-border: #e2ded9;
+  --theme-home-button-primary: #5e5e5e;
+  --theme-home-button-primary-hover: #474747;
+  --theme-home-button-secondary: #ebe8e4;
+  --theme-home-button-secondary-hover: #ddd9d4;
+  --theme-home-button-secondary-text: #24211d;
+  --theme-home-button-secondary-hover-text: #24211d;
+  --theme-home-button-secondary-border: #e2ded9;
+  --theme-home-button-secondary-border-hover: #5e5e5e;
+  --theme-home-update-card-bg: #f4f3f1;
+  --theme-home-update-card-hover: #ebe8e4;
+  --theme-home-update-source: #3f7d68;
+
+  --theme-checklist-item-bg: #e6efeb;
+  --theme-checklist-item-bg-hover: #d5e6e0;
+  --theme-checklist-item-text: #2c5a4b;
+  --theme-checklist-item-completed-bg: #e0f0e9;
+  --theme-checklist-item-completed-text: #3f7d68;
+  --theme-checklist-checkbox-fill: #3f7d68;
+  --theme-checklist-checkbox-text: #ffffff;
+  --theme-checklist-item-hover: #3f7d68;
+  --theme-checklist-checkbox-border: #9c948b;
+  --theme-checklist-button-border: #3f7d68;
+  --theme-checklist-button-text: #3f7d68;
+  --theme-checklist-button-hover-bg: rgba(63, 125, 104, 0.1);
+  --theme-checklist-button-hover-border: rgba(63, 125, 104, 0.8);
+
+  --theme-attachment-bg: #f4f3f1;
+  --theme-attachment-error-bg: rgba(180, 35, 24, 0.25);
+  --theme-attachment-success-bg: #f1efed;
+  --theme-attachment-text: #24211d;
+  --theme-attachment-text-secondary: rgba(36, 33, 29, 0.75);
+  --theme-attachment-icon: #ffffff;
+  --theme-attachment-icon-spinner: #3f7d68;
+  --theme-attachment-icon-spinner-bg: #ffffff;
+
+  --theme-button-text: #6f6860;
+  --theme-button-code-hover-text: #3f7d68;
+  --theme-button-code-hover-bg: #e6efeb;
+}
+
+/* ---------------------------------------------------------------------------
+   TIPOGRAFIA
+   ver01 usa il font di sistema. Su un Mac significa San Francisco: l'interfaccia
+   sembra parte del sistema operativo invece di una pagina web, che per uno
+   strumento di lavoro quotidiano conta piu' di quanto sembri.
+   --------------------------------------------------------------------------- */
+html,
+body {
+  font-family:
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    "plus-jakarta-sans",
+    sans-serif;
+}
+
+body {
+  background-color: #ffffff;
+}
+
+/* AnythingLLM forza il fondo scuro quando il sistema e' in tema scuro: si
+   allinea al grigio caldo INABOX. */
+@media (prefers-color-scheme: dark) {
+  body {
+    background-color: #1a1918;
+  }
+}
+[data-theme="light"] body {
+  background-color: #ffffff;
+}
+
+/* ---------------------------------------------------------------------------
+   DETTAGLI DELLA CHAT
+   Le tre cose che in ver01 fanno capire a colpo d'occhio cosa sta succedendo:
+   il messaggio dell'utente distinto, le fonti separate dal testo, la barra
+   di scrittura arrotondata.
+   --------------------------------------------------------------------------- */
+
+/* Barra di scrittura: la forma "a pillola" della ver01. */
+[data-theme="light"] .bg-theme-bg-chat-input {
+  border-radius: 999px;
+}
+
+/* Le citazioni sono la parte che il dipendente CLICCA per verificare: devono
+   staccarsi dal testo della risposta, non confondersi con esso. */
+.citation-link,
+[class*="citation"] a {
+  text-decoration: none;
+}
+
+/* Barre di scorrimento discrete, coerenti col resto. */
+[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background-color: #d8d3cd;
+}
+::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+}

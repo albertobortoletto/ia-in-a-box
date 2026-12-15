@@ -33,8 +33,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "ingestion"))
 from search import (  # noqa: E402
     CANDIDATI, FINALI, NOME_COLLECTION, NOME_MODELLO_EMBEDDING, NOME_MODELLO_RERANKER,
-    PREFISSO_DOMANDA, QDRANT_URL, SOGLIA_RILEVANZA,
-    con_intestazione,
+    QDRANT_URL, SOGLIA_RILEVANZA,
+    descrivi_analisi, recupera_con_regole,
 )
 from modelli import percorso_modello  # noqa: E402
 
@@ -59,16 +59,12 @@ def main() -> None:
 
     for numero, d in enumerate(domande, start=1):
         t = time.perf_counter()
-        vettore = embedder.encode(PREFISSO_DOMANDA + d["domanda"]).tolist()
-        candidati = client.query_points(NOME_COLLECTION, query=vettore, limit=CANDIDATI,
-                                        with_payload=True).points
-        punteggi = reranker.predict([
-            (d["domanda"], con_intestazione(p.payload["fonte"], p.payload["testo"]))
-            for p in candidati])
-        riordinati = sorted(zip(candidati, punteggi), key=lambda c: c[1], reverse=True)
+        # La STESSA funzione usata dal backend: si misura il sistema vero, regole
+        # comprese, non una sua imitazione.
+        riordinati, analisi = recupera_con_regole(d["domanda"], embedder, reranker, client)
         sopra_soglia = [(p, s) for p, s in riordinati if s >= SOGLIA_RILEVANZA][:FINALI]
 
-        fonti_candidate = {p.payload["fonte"] for p in candidati}
+        fonti_candidate = {p.payload["fonte"] for p, _ in riordinati}
         fonti_finali = {p.payload["fonte"] for p, _ in sopra_soglia}
         attese = set(d["fonti_attese"])
         migliore = riordinati[0][1] if riordinati else 0.0
@@ -93,9 +89,11 @@ def main() -> None:
         # float(): il punteggio arriva da numpy (float32) e json non lo sa scrivere.
         esiti.append({**d, "esito": esito, "migliore": float(migliore),
                       "secondi": time.perf_counter() - t,
+                      "regole": descrivi_analisi(analisi),
                       "trovato": sorted(fonti_finali)[:3], "dettaglio": dettaglio})
         print(f"  [{numero:2}/{len(domande)}] {esito:14} {d['domanda'][:58]:60} "
               f"({time.perf_counter() - t:.1f}s)")
+        print(f"          {descrivi_analisi(analisi)}")
 
     # ------------------------------------------------------------------ esito
     print("\n" + "=" * 78)
@@ -119,6 +117,7 @@ def main() -> None:
             print(f"\n  {e['esito']}  {e['domanda']}")
             print(f"     atteso:  {e['fonti_attese']}")
             print(f"     trovato: {e['trovato']}")
+            print(f"     {e['regole']}")
             if e["dettaglio"]:
                 print(f"     nota:    {e['dettaglio']}")
             if e.get("trappola"):

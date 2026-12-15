@@ -1,0 +1,15 @@
+{
+  "name": "INABOX - Assistente documentale aziendale",
+  "short_name": "INABOX",
+  "display": "standalone",
+  "orientation": "any",
+  "start_url": "/",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "any"
+    }
+  ]
+}

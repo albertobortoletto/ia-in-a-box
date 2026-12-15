@@ -1,56 +1,15 @@
-# ===========================================================================
-# COSA NON FINISCE SU GIT
-# ===========================================================================
-# Regola generale: si versiona il CODICE, non cio' che il codice produce
-# ne' cio' che si puo' riscaricare.
-# ===========================================================================
+# Upstream AnythingLLM sources: ver02/scripts/00_prepara.sh takes them as input.
+# They are not ours and are not versioned here.
+anything-llm-master/
+anything-llm-master.zip
 
-# --- AMBIENTE PYTHON (~1 GB) ------------------------------------------------
-# Rigenerabile con: python -m venv .venv && pip install -r requirements.txt
-# E' anche legato a questa macchina: contiene percorsi assoluti.
-.venv/
-venv/
-__pycache__/
-*.py[cod]
-*.egg-info/
+# Internal business notes, kept local.
+CONFRONTO.md
 
-# --- DATI DI QDRANT (~430 MB) -----------------------------------------------
-# Rigenerabile in 30 secondi con: python ingestion/ingest.py
-qdrant_storage/
+# Local Claude Code settings.
+.claude/
 
-# --- MODELLI ----------------------------------------------------------------
-# Non devono MAI finire su git: sono file da gigabyte e vanno riscaricati
-# da HuggingFace. GitHub rifiuta comunque i file sopra i 100 MB.
-*.gguf
-*.safetensors
-*.bin
-models/
-
-# --- CONFIGURAZIONE DELLA SINGOLA MACCHINA ----------------------------------
-# .env descrive QUESTA macchina (modelli, porte, soglie): ogni installazione
-# ha il suo. Su git va solo il modello di riferimento, .env.esempi.
-# Se un giorno conterra' password o chiavi, questa riga diventa indispensabile.
-.env
-
-# --- FILE GENERATI ----------------------------------------------------------
-visualizzazione.html
-data/storico_domande.txt
-
-# --- DOCUMENTI ---------------------------------------------------------------
-# I documenti indicizzati NON vanno su git: sono dati, spesso riservati, e
-# quelli di un cliente non devono mai finire in un repository.
-# Eccezione: i file di esempio sintetici (dati inventati), utili a chi clona il progetto
-# per provarlo subito.
-data/documenti_test/*
-!data/documenti_test/listino_prezzi_2026.txt
-!data/documenti_test/procedura_sicurezza_cantiere.txt
-!data/documenti_test/contratto_manutenzione_tipo.txt
-!data/documenti_test/clienti_2025.xlsx
-!data/documenti_test/verbale_riunione_tecnica.docx
-!data/documenti_test/offerta_fotovoltaico_laguna_blu.pptx
-
-# --- SISTEMA E EDITOR -------------------------------------------------------
+# OS / editor
 .DS_Store
 Thumbs.db
 desktop.ini
-*.swp

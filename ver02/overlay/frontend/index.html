@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<!--
+  INABOX - pagina di ingresso dell'applicazione.
+
+  Rispetto all'originale di AnythingLLM sono stati tolti:
+    - i meta Open Graph e Twitter Card, che puntavano a immagini ospitate su
+      raw.githubusercontent.com. Su un'appliance aziendale sono due richieste
+      in uscita per mostrare un'anteprima che nessuno condividera' mai;
+    - il riferimento al dominio anythingllm.com;
+    - il titolo in inglese.
+
+  Tutto cio' che resta e' servito dalla macchina stessa.
+-->
+<html lang="it">
+
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>INABOX - Assistente documentale aziendale</title>
+
+    <meta name="title" content="INABOX - Assistente documentale aziendale" />
+    <meta
+      name="description"
+      content="Assistente documentale interno. I documenti e le domande non lasciano la rete aziendale."
+    />
+    <!-- Niente indicizzazione: e' uno strumento interno, non un sito. -->
+    <meta name="robots" content="noindex, nofollow" />
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.png" />
+    <link rel="icon" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/favicon.png" />
+
+    <!-- PWA: serve perche' l'app si possa aggiungere alla barra del Dock o
+         alla schermata di un tablet in officina e si apra a tutto schermo. -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="INABOX" />
+    <meta name="theme-color" content="#ffffff" />
+    <link rel="manifest" href="/manifest.json" />
+  </head>
+
+  <body>
+    <div id="root" class="h-screen"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+
+</html>

@@ -278,7 +278,10 @@ def main() -> None:
     print(f"[+] Modello pronto. Produce vettori da {dimensione_vettore} dimensioni.")
 
     # --- Mi collego a Qdrant (il container Docker).
-    client = QdrantClient(url=QDRANT_URL)
+    # timeout=60: il default (5 s) basta per le singole ricerche, ma durante
+    # un'indicizzazione lunga una pausa della macchina o del container fa
+    # fallire tutto il lavoro. Meglio aspettare che ricominciare da capo.
+    client = QdrantClient(url=QDRANT_URL, timeout=60)
     prepara_collection(client, dimensione_vettore)
 
     # --- Leggo tutti i file supportati, SOTTOCARTELLE COMPRESE.

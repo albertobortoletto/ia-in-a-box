@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SINCRONIZZAZIONE NOTTURNA DELLA CARTELLA AZIENDALE  (launchd, macOS)
+
+      sudo cp com.inabox.sincronizza.plist /Library/LaunchDaemons/
+      sudo chown root:wheel /Library/LaunchDaemons/com.inabox.sincronizza.plist
+      sudo chmod 644 /Library/LaunchDaemons/com.inabox.sincronizza.plist
+      sudo launchctl load -w /Library/LaunchDaemons/com.inabox.sincronizza.plist
+
+  PERCHE' DI NOTTE
+  L'indicizzazione usa la CPU al massimo per tutto il tempo che dura. Di
+  giorno rallenterebbe le risposte di chi sta chattando. Alle 2:00 non c'e'
+  nessuno, e il volume di rete e' scarico.
+
+  Lo script indicizza solo i file NUOVI o MODIFICATI: dopo la prima volta,
+  una notte tipo dura pochi minuti.
+
+  SE SERVE PIU' SPESSO
+  Sostituisci StartCalendarInterval con:
+      <key>StartInterval</key><integer>3600</integer>
+  (ogni ora). Oltre questa frequenza conviene invece valutare fsevents sul
+  volume, ma su una cartella di rete montata gli eventi sono inaffidabili:
+  meglio una scansione periodica che funziona sempre.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.inabox.sincronizza</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/bin/node</string>
+        <string>scripts/inabox-sincronizza.js</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/inabox/inabox/ver02/app/server</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>NODE_ENV</key>
+        <string>production</string>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+
+    <key>UserName</key>
+    <string>inabox</string>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>2</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <false/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/inabox/inabox/ver02/log/sincronizzazione.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/inabox/inabox/ver02/log/sincronizzazione.log</string>
+</dict>
+</plist>

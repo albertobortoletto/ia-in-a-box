@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AVVIO AUTOMATICO DEL COLLECTOR INABOX  (launchd, macOS)
+
+  Va copiato in /Library/LaunchDaemons/ e caricato con:
+      sudo cp com.inabox.collector.plist /Library/LaunchDaemons/
+      sudo chown root:wheel /Library/LaunchDaemons/com.inabox.collector.plist
+      sudo chmod 644 /Library/LaunchDaemons/com.inabox.collector.plist
+      sudo launchctl load -w /Library/LaunchDaemons/com.inabox.collector.plist
+
+  PERCHE' LaunchDaemon E NON LaunchAgent
+  Un LaunchAgent parte quando un utente fa login: il Mac mini di un ufficio
+  sta in un armadio, si riavvia dopo un aggiornamento di sistema e nessuno fa
+  login. Il servizio sarebbe spento e se ne accorgerebbero i dipendenti il
+  lunedi' mattina. Un LaunchDaemon parte all'accensione.
+
+  DA ADATTARE su ogni macchina:
+    - i percorsi /Users/inabox/... (tre volte: node, WorkingDirectory, log)
+    - UserName, che NON deve essere root: se un giorno il server viene
+      compromesso, l'utente "inabox" puo' leggere solo i documenti aziendali,
+      non tutto il Mac.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.inabox.collector</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/bin/node</string>
+        <string>index.js</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/inabox/inabox/ver02/app/collector</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>NODE_ENV</key>
+        <string>production</string>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+
+    <key>UserName</key>
+    <string>inabox</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- Se il processo muore (memoria esaurita, eccezione non gestita)
+         launchd lo riavvia. Con ThrottleInterval a 30s non entra in un ciclo
+         di riavvii se il problema e' la configurazione. -->
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+
+    <key>StandardOutPath</key>
+    <string>/Users/inabox/inabox/ver02/log/collector.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/inabox/inabox/ver02/log/collector.log</string>
+</dict>
+</plist>

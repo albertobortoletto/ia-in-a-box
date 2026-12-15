@@ -28,6 +28,7 @@ from pathlib import Path
 #   3. valore di default indicato in os.getenv(...)
 sys.path.insert(0, str(Path(__file__).parent))
 from modelli import RADICE, percorso_modello  # noqa: E402
+import regole  # noqa: E402
 
 from qdrant_client import QdrantClient  # noqa: E402
 from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue  # noqa: E402
@@ -185,20 +186,84 @@ def con_intestazione(fonte: str, testo: str) -> str:
 
 def recupera(domanda: str, embedder, reranker, client) -> list:
     """
-    Retrieval a due stadi. Restituisce TUTTI i candidati riordinati dal
-    cross-encoder, come lista di coppie (punto_qdrant, punteggio_rerank),
-    dal piu' rilevante al meno rilevante. Non applica la soglia e non stampa:
-    quelle sono decisioni di chi chiama.
+    Retrieval a due stadi, con le regole di filtro e autorevolezza (regole.py).
+    Restituisce i candidati riordinati dal cross-encoder, come lista di coppie
+    (punto_qdrant, punteggio_rerank), dal piu' rilevante al meno rilevante.
+    Non applica la soglia e non stampa: quelle sono decisioni di chi chiama.
 
-    Usata sia da questo script (che mostra i punteggi) sia da rag.py
-    (che costruisce il prompt per l'LLM).
+    Chi vuole sapere QUALI filtri e regole sono stati applicati usa
+    recupera_con_regole, che restituisce anche l'analisi.
     """
-    # --- STADIO 1: ricerca vettoriale
+    riordinati, _ = recupera_con_regole(domanda, embedder, reranker, client)
+    return riordinati
+
+
+def recupera_con_regole(domanda: str, embedder, reranker, client) -> tuple[list, dict]:
+    """
+    1. analizza la domanda: cliente, anno, tipo di documento che fa fede (R1, R2)
+    2. cerca con il filtro piu' stretto; se nulla supera la soglia, allarga:
+       prima senza il tipo, poi senza filtri (R4, "mai peggio di prima")
+    3. tra le versioni di anni diversi dello stesso documento tiene la piu'
+       recente, se la domanda non chiede un anno preciso (R3)
+
+    Se la domanda non nomina nulla di riconoscibile, fa esattamente cio' che
+    faceva prima: una ricerca senza filtri, con lo stesso costo.
+    """
+    voc = regole.vocabolario(client, NOME_COLLECTION, CARTELLE_GENERICHE)
+    analisi = regole.analizza(domanda, voc)
+
+    # L'embedding della domanda si calcola una volta sola, anche se si ripiega.
     vettore_domanda = embedder.encode(PREFISSO_DOMANDA + domanda).tolist()
 
+    # I livelli di ripiego, dal piu' stretto al piu' largo, senza doppioni
+    # (se la domanda non ha tipo, "con tipo" e "senza tipo" coincidono).
+    livelli = []
+    for nome, f in [("filtri completi", regole.filtro(analisi)),
+                    ("senza tipo di documento", regole.filtro(analisi, con_tipo=False)),
+                    ("senza filtri", None)]:
+        if all(f != g for _, g in livelli):
+            livelli.append((nome, f))
+
+    riordinati, scartati, livello = [], 0, "senza filtri"
+    for livello, f in livelli:
+        riordinati = _cerca_e_riordina(domanda, vettore_domanda, reranker, client, f)
+        riordinati, scartati = regole.solo_versioni_in_vigore(riordinati, analisi, voc)
+        if riordinati and riordinati[0][1] >= SOGLIA_RILEVANZA:
+            break
+
+    analisi.update({"livello": livello, "versioni_scartate": scartati,
+                    "tentativi": [n for n, _ in livelli].index(livello) + 1})
+    return riordinati, analisi
+
+
+def descrivi_analisi(analisi: dict) -> str:
+    """Una riga leggibile su cosa e' stato filtrato e perche' (regola R5)."""
+    parti = []
+    if analisi["entita"]:
+        nota = " (nome ambiguo: tutte le corrispondenze)" if analisi["ambigua"] else ""
+        parti.append("entita': " + ", ".join(analisi["entita"]) + nota)
+    if analisi["anni"]:
+        parti.append("anno: " + ", ".join(analisi["anni"]))
+    if analisi["tipi"]:
+        parti.append("fonte: " + ", ".join(analisi["tipi"]) + f" ({'; '.join(analisi['regole'])})")
+    filtri = " | ".join(parti) if parti else "nessun filtro riconosciuto"
+    extra = []
+    if analisi.get("tentativi", 1) > 1:
+        extra.append(f"ripiego: {analisi['livello']}")
+    if analisi.get("versioni_scartate"):
+        extra.append(f"{analisi['versioni_scartate']} chunk di versioni precedenti scartati")
+    return f"[regole] {filtri}" + (f"  ->  {'; '.join(extra)}" if extra else "")
+
+
+def _cerca_e_riordina(domanda: str, vettore_domanda: list, reranker, client, filtro) -> list:
+    """Una ricerca vettoriale (eventualmente filtrata) + il reranking dei candidati."""
+    # --- STADIO 1: ricerca vettoriale. Con query_filter, Qdrant esplora solo i
+    # punti che soddisfano la condizione: il filtro non si applica DOPO, sui 20
+    # risultati, ma DURANTE, su tutto l'archivio.
     candidati = client.query_points(
         collection_name=NOME_COLLECTION,
         query=vettore_domanda,
+        query_filter=filtro,
         limit=CANDIDATI,
         with_payload=True,
     ).points
@@ -350,7 +415,8 @@ def cerca(domanda: str) -> None:
     reranker = CrossEncoder(percorso_modello(NOME_MODELLO_RERANKER))
     client = QdrantClient(url=QDRANT_URL)
 
-    riordinati = recupera(domanda, embedder, reranker, client)
+    riordinati, analisi = recupera_con_regole(domanda, embedder, reranker, client)
+    print(descrivi_analisi(analisi))
 
     if not riordinati:
         print("Nessun risultato. Hai lanciato ingest.py prima di questo script?")

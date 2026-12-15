@@ -1,0 +1,15 @@
+# L'albero applicativo si RICOSTRUISCE con ./scripts/00_prepara.sh: non e'
+# codice sorgente. Tenerlo sotto controllo di versione significherebbe
+# versionare 264.000 righe non nostre e non sapere piu' quali sono le nostre.
+app/
+
+# Log, copie di sicurezza e configurazioni salvate durante gli aggiornamenti.
+log/
+backup/
+config/.env.salvato.*
+
+# Segreti: non devono finire in un repository per nessun motivo.
+*.env
+!config/inabox.env.esempio
+
+.DS_Store

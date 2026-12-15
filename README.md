@@ -1,626 +1,183 @@
-# ia-in-a-box — ver01
+# ia-in-a-box
 
-Prototipo di appliance RAG locale, interamente offline. Stato: pipeline completa
-(retrieval a due stadi + generazione) utilizzabile sia da riga di comando sia da
-interfaccia web.
+**English** · [Italiano](README.it.md)
 
-## Architettura attuale
+A fully local document assistant for small companies. Employees ask questions in
+plain language and get an answer **grounded only in the company's own
+documents**, with a citation to the source. Everything runs on one machine in
+the office: no document, question or answer ever leaves the local network.
+
+The project comes in two versions:
+
+| | What it is | Status |
+|---|---|---|
+| [`ver01/`](ver01/) | A RAG pipeline written from scratch in Python (~2,700 lines): FastAPI, Qdrant, llama.cpp, sentence-transformers | Working prototype and test bench |
+| [`ver02/`](ver02/) | [AnythingLLM](https://github.com/Mintplex-Labs/anything-llm) 1.16.1 with 19 declared patches and 17 new files, packaged as a Mac mini appliance | Target product |
+
+ver01 proved which retrieval choices matter on Italian business documents.
+ver02 carries those choices into AnythingLLM, so users, permissions, chat
+history and document management don't have to be written from scratch.
+
+---
+
+## Why
+
+Off-the-shelf assistants fail a small company in three ways:
+
+1. **They send data out.** Cloud chatbots are not an option for contracts,
+   price lists and customer records.
+2. **They make things up.** Asked about something that is not in the archive,
+   an LLM answers anyway, plausibly and wrongly.
+3. **They don't know where documents live.** Company files sit on a network
+   share, in a folder tree that changes every day, not in an upload box.
+
+ia-in-a-box answers each of these: it runs offline, **says "I don't know"**
+when retrieval finds nothing relevant enough, and indexes the network folder
+directly, folder path included.
+
+---
+
+## How retrieval works
 
 ```
-documenti (.txt .md .pdf .docx .pptx .xlsx .xlsm .csv)
-   │  ingest.py
-   ├─ lettura               lettori.py: un lettore per formato
-   ├─ chunking              ~1200 caratteri, blocchi mai tagliati a meta'
-   ├─ pulizia               cancella i chunk vecchi del file prima di reinserire
-   ├─ embedding             intfloat/multilingual-e5-small (384 dim)
-   └─ scrittura             Qdrant (container Docker, porta 6333)
-
-domanda
-   │  search.py (solo retrieval)  /  rag.py (retrieval + risposta)
-   ├─ stadio 1  bi-encoder     e5-small        -> 20 candidati   (veloce, impreciso)
-   ├─ stadio 2  cross-encoder  bge-reranker-v2-m3 -> top 5       (lento, preciso)
-   ├─ soglia    rerank >= 0.1, altrimenti "non trovato"        (anti-allucinazione)
-   ├─ prompt    system + chunk + domanda, concatenati
-   └─ LLM       Qwen3-4B-Instruct Q4_K_M via llama.cpp (porta 8080)
+question
+   │
+   ├─ stage 1  bi-encoder      multilingual-e5-small     → 20 candidates  (fast, coarse)
+   ├─ stage 2  cross-encoder   multilingual reranker     → top 5          (slow, precise)
+   ├─ threshold on the RERANK score  → below it: "not found", the LLM is never called
+   ├─ context expansion        neighbouring chunks, or the whole document if short
+   ├─ prompt                   folder path + chunks + question, citation required
+   └─ local LLM                temperature 0, answers only from the documents
 ```
 
-I due script di query condividono la funzione `recupera()` definita in
-`search.py`: `search.py` ne mostra i punteggi (serve a capire e a diagnosticare),
-`rag.py` ne usa il risultato per costruire il prompt.
+The choices that made the difference on Italian documents:
 
-## Prerequisiti
+- **Multilingual models.** English-only embedding and reranking models produce
+  near-random rankings on Italian text. Both stages use multilingual models.
+- **The threshold applies to the cross-encoder score.** On the test archive the
+  right chunk scores around 0.84 against under 0.01 for the rest: a gap wide
+  enough to abstain instead of answering from the wrong document.
+- **The folder path is context.** `Clienti/Bianchi Costruzioni/2026/offerta.pdf`
+  says who and when before the text does. Every chunk carries its path.
+- **Neighbouring chunks.** A price-list entry is in one chunk and "prices
+  exclude VAT" is in the next. Expanding the context avoids correct but
+  incomplete answers.
+- **Idempotent indexing.** Point ids are deterministic (UUIDv5), so
+  re-indexing overwrites instead of duplicating.
 
-- Docker Desktop (motore attivo)
-- Python 3.11+
+---
 
-## Setup su una macchina nuova
+## ver01 and ver02 compared
 
-```powershell
-# 1. virtualenv
+✅ present · ⚠️ present but inadequate · ❌ missing
+
+| | ver01 | AnythingLLM 1.16.1 | ver02 |
+|---|:---:|:---:|:---:|
+| Multilingual embedding | ✅ | ⚠️ English default | ✅ |
+| Multilingual cross-encoder reranking | ✅ | ⚠️ English-only default | ✅ |
+| Anti-hallucination threshold on the rerank score | ✅ | ❌ applied to cosine similarity | ✅ |
+| Folder path as context | ✅ | ❌ file name only | ✅ |
+| Neighbour / whole-document expansion | ✅ | ❌ | ✅ |
+| Recursive network-folder sync, incremental, removes deleted files | ✅ | ❌ manual upload | ✅ |
+| No outbound calls (telemetry, pricing list, hub, model downloads) | ✅ | ❌ | ✅ enforced and verified |
+| OCR for scanned PDFs | ❌ | ✅ | ✅ |
+| Users, roles, permissions | ❌ | ✅ | ✅ |
+| Chat history and threads | ❌ | ✅ | ✅ |
+| Per-department workspaces | ❌ | ✅ | ✅ |
+| API with Swagger, embeddable widget | ⚠️ 2 routes | ✅ | ✅ |
+| Click-through to the original file | ✅ | ❌ | ❌ to do |
+
+The four AnythingLLM defects that ver02 fixes, with file references, are in
+[`ver02/LEGGIMI.md`](ver02/LEGGIMI.md) and [`ver02/patch/patches.js`](ver02/patch/patches.js).
+
+---
+
+## Repository layout
+
+```
+ia-in-a-box/
+├── ver01/                     from-scratch RAG (Python)
+│   ├── ingestion/             readers, chunking, indexing, retrieval, RAG
+│   ├── backend/               FastAPI server + single-page chat
+│   ├── valutazione/           evaluation set and scoring script
+│   ├── data/documenti_test/   synthetic sample documents (invented data)
+│   └── docker-compose.yml     Qdrant + llama.cpp server
+└── ver02/                     AnythingLLM-based appliance
+    ├── patch/                 the 19 patches and the script that applies them
+    ├── overlay/               the 17 new files (no AnythingLLM file duplicated)
+    ├── scripts/               install and operations (bash, macOS)
+    ├── config/                example .env and launchd units
+    └── docs/                  install, architecture, operations, retrieval tuning
+```
+
+Documentation inside each version is in Italian.
+
+---
+
+## Quick start
+
+### ver01 (Windows, Linux or macOS)
+
+Requires Python 3.11+ and Docker.
+
+```bash
+cd ver01
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-
-# 2. modelli - UNICO passo che richiede internet
-.\.venv\Scripts\python.exe ingestion\scarica_modelli.py
-
-# 3. database vettoriale e LLM
-docker compose up -d
-
-# 4. indicizzazione
-.\.venv\Scripts\python.exe ingestion\ingest.py
+.venv/Scripts/python -m pip install -r requirements.txt     # on Linux/macOS: .venv/bin/python
+echo "CARTELLA_MODELLI=/path/to/models" > .env              # hardware presets in .env.esempi
+.venv/Scripts/python ingestion/scarica_modelli.py           # the ONLY step that needs internet
+docker compose up -d                                        # Qdrant + local LLM
+.venv/Scripts/python ingestion/ingest.py                    # index data/documenti_test
+.venv/Scripts/python backend/main.py                        # http://localhost:8000
 ```
 
-Dopo il passo 2 la macchina puo' essere scollegata da internet: tutto il resto
-funziona offline (vedi "Funzionamento offline").
+Diagnose a single query, with the scores of both stages:
 
-Il progetto sta in OneDrive, quindi `.venv\` (~1 GB) viene sincronizzato. E'
-rigenerabile con `pip install -r requirements.txt`.
-
-I dati di Qdrant **non** stanno piu' nel progetto: vivono nel volume Docker
-`qdrant_dati` (vedi "Note operative"). Prima stavano in `qdrant_storage\`, dentro
-OneDrive, e la collection da 10.000 documenti si e' corrotta.
-
-### Con GPU NVIDIA
-
-PyTorch va installato nella build CUDA: su Windows `pip install torch` scarica
-di default la versione **solo CPU** e i modelli girerebbero su processore senza
-alcun errore visibile.
-
-```powershell
-pip install torch --index-url https://download.pytorch.org/whl/cu126
-python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+```bash
+.venv/Scripts/python ingestion/search.py "quanto costa il quadro elettrico industriale?"
 ```
 
-Se stampa `False`, sta usando la CPU.
+Full guide: [`ver01/README.md`](ver01/README.md).
 
-## Uso
+### ver02 (macOS, Mac mini)
 
-### 1. Apri il terminale nella cartella del progetto
+Requires the AnythingLLM 1.16.1 sources, Node.js and a native
+[Ollama](https://ollama.com) install (not in Docker: Docker on macOS has no GPU
+access).
 
-In VS Code: **Terminal -> New Terminal**. Oppure da PowerShell:
-
-```powershell
-cd "C:\Users\mocha\OneDrive - Università degli Studi di Padova\Desktop\personale\ia_in_a_box\ver01"
+```bash
+cd ver02
+./scripts/00_prepara.sh /path/to/anything-llm   # builds app/ = upstream + patches + overlay
+./scripts/01_installa.sh                        # dependencies and build
+./scripts/03_configura.sh                       # secrets, workspace, branding
+./scripts/02_scarica_modelli.sh                 # the ONLY step that needs internet
+./scripts/avvia.sh
+./scripts/sincronizza.sh                        # index the company folder
+./scripts/verifica_offline.sh                   # prove nothing talks to the outside
 ```
 
-### 2. Attiva il virtualenv
+Then open `http://localhost:3001`, create the admin and **enable multi-user
+mode before exposing the machine on the office network**.
 
-Una volta per ogni finestra di terminale:
+Full guide: [`ver02/docs/INSTALLAZIONE_MAC_MINI.md`](ver02/docs/INSTALLAZIONE_MAC_MINI.md).
 
-```powershell
-.\.venv\Scripts\Activate.ps1
-```
+---
 
-Il prompt diventa `(.venv) PS C:\...`. Da quel momento `python` e' quello del
-progetto e non quello di sistema.
+## Roadmap
 
-> Se PowerShell rifiuta con un errore sulla *execution policy*, salta questo
-> passo e usa ovunque `.\.venv\Scripts\python.exe` al posto di `python`.
-> Il Python di sistema **non** ha le librerie: lanciando `python ingest.py`
-> senza venv attivo lo script muore subito con `ModuleNotFoundError`.
+- [ ] ver02: link from a citation to the original file (ported from ver01)
+- [ ] Benchmarks on real Mac mini hardware: tokens/s, first-index time, memory with concurrent users
+- [ ] Section-aware chunking (Word headings, pages) instead of fixed size
+- [ ] Aggregate questions ("all customers in 2025") through structured extraction
 
-### 3. Verifica che Qdrant sia acceso
+---
 
-```powershell
-docker compose ps      # deve comparire "qdrant ... Up"
-docker compose up -d   # se non c'e'
-```
+## License
 
-### 4. Indicizza
+This project is released under the [MIT License](LICENSE).
 
-```powershell
-python ingestion\ingest.py
-```
-
-Legge tutto quello che sta in `data\documenti_test\` (formati: `.txt`, `.md`,
-`.pdf`, `.docx`, `.pptx`, `.xlsx`, `.xlsm`, `.csv`). Rilanciarlo su documenti gia' indicizzati non duplica nulla: gli ID
-sono deterministici, i punti vengono sovrascritti. Nella dashboard non vedrai
-cambiare niente, ed e' corretto.
-
-### 5. Interroga
-
-Solo retrieval, con i punteggi in chiaro (per capire e diagnosticare):
-
-```powershell
-python ingestion\search.py "quanto costa il quadro elettrico industriale?"
-```
-
-Pipeline completa, con la risposta generata dall'LLM:
-
-```powershell
-python ingestion\rag.py "quanto pago 3 quadri QE-500 da rivenditore?"
-```
-
-`rag.py` richiede il container `llm` acceso. Il primo avvio carica ~2,5 GB di
-modello in RAM e richiede un minuto: segui con `docker compose logs -f llm` e
-aspetta la riga che dice che il server e' in ascolto.
-
-### 6. Visualizza
-
-```powershell
-python ingestion\visualizza.py                                  # riprende le ultime domande fatte
-python ingestion\visualizza.py "prima domanda" "seconda domanda" # oppure domande esplicite
-```
-
-Genera `visualizzazione.html` e lo apre nel browser: chunk e domande proiettati
-in 2D, piu' la tabella dei coseni reali a 384 dimensioni.
-
-Senza argomenti riprende le **ultime 6 domande poste con `search.py`**, quindi il
-flusso naturale e':
-
-```powershell
-python ingestion\search.py "prima domanda"
-python ingestion\search.py "seconda domanda"
-python ingestion\visualizza.py            # le ritrova entrambe
-```
-
-Funziona perche' `search.py` appende ogni domanda a `data\storico_domande.txt`.
-Serve un file perche' i due script sono **processi separati**: senza uno stato
-su disco, l'uno non sa nulla di cosa e' stato chiesto all'altro. E' la versione
-minimale di quello che nel backend fara' Postgres (utenti, sessioni, cronologia).
-
-Per ripartire da zero basta cancellare quel file.
-
-### 7. Interfaccia web (backend + frontend)
-
-```powershell
-python backend\main.py
-```
-
-Poi apri **http://localhost:8000**.
-
-A differenza degli script, questo processo **resta acceso**: carica i modelli una
-volta sola all'avvio (~4s) e poi risponde a tutte le domande senza ricaricarli.
-E' la differenza fra 60 secondi a domanda e 45.
-
-- `backend\main.py`  - FastAPI: tiene i modelli in RAM, espone `/api/domanda`
-  (risposta in streaming) e `/api/salute` (stato dei servizi)
-- `backend\static\frontend\` - la pagina che l'utente vede (`index.html`,
-  `style.css`, `logo.jpeg`): chat, spie di stato, fonti citate sotto ogni risposta.
-  Modifiche a questi file: basta ricaricare la pagina (Ctrl+F5), senza riavviare.
-
-La logica NON e' duplicata: il backend importa `recupera()` da `search.py` e
-`costruisci_prompt()` da `rag.py`. Gli script restano utili per diagnosticare.
-
-Per fermarlo: Ctrl+C nel terminale.
-
-### 8. Ispezionare un modello GGUF
-
-```powershell
-python ingestion\ispeziona_gguf.py              # il modello di default
-python ingestion\ispeziona_gguf.py --tensori    # con il catalogo dei tensori
-python ingestion\ispeziona_gguf.py "C:\percorso\altro.gguf"
-```
-
-Legge solo l'intestazione del file, senza caricarlo in memoria: licenza e
-provenienza (serve prima di rivendere un modello), architettura, tokenizer,
-schema di quantizzazione e catalogo dei tensori.
-
-### Aggiungere documenti propri
-
-Copia i file in `data\documenti_test\` e rilancia `ingest.py`. La cartella si
-cambia dal `.env` (`CARTELLA_DOCUMENTI`): presso un cliente punta alla sua
-cartella di rete. Deve essere la stessa per `ingest.py` e per il backend,
-altrimenti i link nelle risposte non aprono niente.
-
-### Cartelle annidate
-
-La scansione e' **ricorsiva**, e il percorso e' informazione, non un ostacolo:
-
-- `fonte` e' il percorso **relativo** (`Clienti/Bianchi Costruzioni/2026/contratto.pdf`),
-  non il nome file: in un archivio vero i `contratto.pdf` sono decine;
-- il percorso ripulito va **in testa al chunk** per embedding e reranker
-  (`percorso_leggibile` in `search.py`): i nomi generici (`Documenti`,
-  `Condivisi`, `Archivio`...) vengono tolti e si tengono gli ultimi
-  `LIVELLI_PERCORSO` livelli;
-- le cartelle finiscono anche nel payload come lista (`cartelle`), indicizzata:
-  serviranno a **filtrare** la ricerca (solo un cliente, solo un anno);
-- cartelle nascoste e di sistema (`.git`, `node_modules`, `__pycache__`...) vengono saltate;
-- i documenti spariti dal disco vengono **rimossi dall'indice** a ogni esecuzione.
-
-Misurato su un chunk del contratto tipo (l'ART. 4, che non nomina nessun cliente),
-domanda "Che contratto abbiamo con Bianchi Costruzioni?":
-
-| Intestazione | Punteggio |
-|---|---|
-| nessuna | 0.0004 |
-| solo nome file | 0.0214 |
-| percorso completo grezzo | 0.8892 |
-| percorso ripulito | **0.9155** |
-| percorso ripulito, ma domanda su un **altro** cliente | 0.0006 |
-
-**Attenzione:** se un file e' archiviato nella cartella sbagliata, eredita il
-contesto sbagliato con un peso alto. Il contenuto deve poter contraddire il
-percorso: e' un caso da tenere nelle prove.
-
-Sui PDF: funzionano quelli con testo selezionabile (generati da Word, LaTeX,
-export digitali). Se il PDF e' la **scansione** di un foglio stampato, PyMuPDF
-estrae zero caratteri e lo script lo segnala esplicitamente — servira' l'OCR,
-che non e' ancora implementato.
-
-Dashboard Qdrant: http://localhost:6333/dashboard
-Collection: http://localhost:6333/dashboard#/collections/doc_multilingual_e5_small
-(il nome deriva dal modello di embedding: e' stampato nel banner del backend)
-
-## Formati supportati
-
-Un lettore per formato in `ingestion\lettori.py`. Tutti producono testo con i
-blocchi logici (paragrafo, riga di tabella, slide) separati da riga vuota, che
-e' il confine rispettato dal chunker.
-
-| Formato | Cosa viene letto |
-|---|---|
-| `.txt` `.md` | tutto il testo (UTF-8, con ripiego sulla codifica Windows) |
-| `.pdf` | solo PDF con testo selezionabile; le scansioni danno zero testo e vengono segnalate |
-| `.docx` | paragrafi, titoli (marcati `##`) e tabelle, **nell'ordine del documento** |
-| `.pptx` | una sezione per slide: titolo, testi, tabelle, **note del relatore** |
-| `.xlsx` `.xlsm` | tutti i fogli, una riga = un blocco; valori calcolati, non formule |
-| `.csv` | come Excel; separatore riconosciuto da solo (`;` per gli export italiani) |
-
-### Le tabelle ripetono le intestazioni
-
-Una riga di tabella trasformata in testo semplice perde il significato:
-
-```
-Rossi Srl | Padova | 45000 | 2025          <- 45000 cosa?
-```
-
-Qui ogni riga porta con se' le intestazioni:
-
-```
-[foglio Clienti, riga 3] Cliente: Hotel Laguna Blu | Citta': Venezia | Fatturato 2025 (EUR): 31750
-```
-
-Qualunque riga finisca in qualunque chunk resta comprensibile da sola. Effetto
-misurato: sulla domanda "quanto ha fatturato Bianchi Costruzioni nel 2025" il
-reranker assegna 0,999 al chunk giusto.
-
-### Formati non letti
-
-- `.doc` `.xls` `.ppt` (Office 97-2003): segnalati con l'indicazione di salvarli
-  nel formato nuovo. Non vengono ignorati in silenzio.
-- file che iniziano con `~$`: sono i temporanei che Office crea mentre un
-  documento e' aperto, ignorati.
-- qualunque altro formato: segnalato come non gestito.
-- un file danneggiato viene segnalato e saltato, senza fermare gli altri.
-
-### Il chunking
-
-Due regole, entrambe introdotte correggendo difetti reali:
-
-1. **Un blocco troppo lungo viene spezzato** (prima per righe, poi per
-   caratteri). Prima non succedeva: PyMuPDF restituisce i PDF con a-capo
-   singoli, quindi un intero PDF era un solo blocco. Il CV di prova era un chunk
-   da 1108 token, ma il modello di embedding ne legge **al massimo 512**: piu' di
-   meta' del documento non era mai stata indicizzata. Ora sono 4 chunk.
-2. **La sovrapposizione e' fatta di blocchi interi**, mai di caratteri grezzi. Prima
-   si ripetevano gli ultimi 200 caratteri, tagliando a meta' riga (il `EUR/ora`
-   orfano nel listino). Su una tabella avrebbe separato un importo dal cliente.
-
-`ingest.py` segnala comunque se un chunk supera il limite di token del modello:
-tabelle molto dense di numeri possono superarlo anche sotto i 1200 caratteri.
-
-### Intestazione di contesto
-
-Embedding e reranker leggono ogni chunk con in testa `Documento: <nome file>`
-(funzione `con_intestazione` in `search.py`). Un chunk preso da meta' documento
-non dice di chi o di cosa parla: la seconda pagina di un CV non ripete il nome,
-la terza di un contratto non ripete il cliente. Il reranker allora, giustamente,
-non lo collega a una domanda che li nomina. Misurato su "Cosa fa nella vita
-<persona>?": miglior punteggio da **0.07** (sotto soglia, "non trovato") a **0.33**.
-
-Il payload `testo` resta pulito. **Cambiare l'intestazione impone di reindicizzare.**
-
-### Espansione del contesto: l'informazione sparsa su piu' chunk
-
-Il reranker sceglie i chunk; all'LLM pero' si passa di piu' (`espandi_contesto`
-in `search.py`):
-
-| Documento | Cosa legge l'LLM |
-|---|---|
-| corto (<= `DOCUMENTO_INTERO_MAX_CHUNK`, default 6 chunk) | il documento **intero** |
-| lungo | i chunk trovati **+ `VICINI`** prima e dopo (default 1), i salti segnati con `[...]` |
-| oltre `BUDGET_CONTESTO` caratteri (default 12000) | solo i chunk trovati |
-
-Il collegamento tra chunk esiste gia' nel payload: `fonte` + `indice_chunk`. I
-vicini del chunk #5 sono #4 e #6 dello stesso file, letti con un filtro, senza
-ricerca vettoriale. Chunk consecutivi vengono uniti togliendo la sovrapposizione
-(verificato: la ricostruzione coincide col testo originale su tutti i documenti).
-
-L'espansione **non** cambia la decisione se rispondere: quella resta a reranker
-e soglia. Un documento entra nel prompt solo se almeno un suo chunk supera la soglia.
-
-## Porte occupate
-
-Sintomo tipico all'avvio del backend:
-
-```
-[WinError 10048] Di norma e' consentito un solo utilizzo di ogni indirizzo di socket
-only one usage of each socket address is normally permitted
-```
-
-Significa che **un altro processo sta gia' ascoltando su quella porta**. Ogni porta
-puo' essere occupata da un solo processo alla volta.
-
-Cause tipiche: un backend rimasto acceso in un altro terminale, o una sessione
-precedente chiusa male.
-
-### Chi occupa una porta
-
-```powershell
-Get-NetTCPConnection -LocalPort 8000 -State Listen
-```
-
-Il campo `OwningProcess` e' il PID. Per sapere che programma sia:
-
-```powershell
-Get-Process -Id <PID>
-```
-
-### Tutte e tre le porte del progetto in un colpo
-
-```powershell
-foreach ($p in 8000,8080,6333) { $c = @(Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue); if ($c) { "{0} -> PID {1} ({2})" -f $p, $c[0].OwningProcess, (Get-Process -Id $c[0].OwningProcess).ProcessName } else { "$p libera" } }
-```
-
-### Terminare il processo
-
-```powershell
-Stop-Process -Id <PID> -Force
-```
-
-### GUARDA IL NOME PRIMA DI UCCIDERE
-
-| Porta | Processo atteso | Si puo' terminare? |
-|---|---|---|
-| 8000 | `python3.13` | si', e' il backend |
-| 8080 | `wslrelay` | **NO** - e' Docker che inoltra llama.cpp |
-| 6333 | `wslrelay` | **NO** - e' Docker che inoltra Qdrant |
-
-`wslrelay` e' il processo con cui Docker Desktop espone le porte dei container
-verso Windows. Terminarlo spegne i container. Per fermare quei servizi si usa:
-
-```powershell
-docker compose stop llm      # oppure  docker compose stop qdrant
-```
-
-Se il processo e' `python3.13` ma non sei sicuro che sia il tuo, controlla cosa
-stava eseguendo prima di terminarlo:
-
-```powershell
-Get-CimInstance Win32_Process -Filter "ProcessId = <PID>" | Select-Object CommandLine
-```
-
-### Cambiare porta invece di liberarla
-
-Nel `.env`:
-
-```
-BACKEND_PORT=8001
-```
-
-Utile quando due persone lavorano sulla stessa macchina, o per tenere due
-versioni del backend accese insieme e confrontarle.
-
-Attenzione: cambiare la porta nel messaggio stampato all'avvio non basta, e'
-`BACKEND_PORT` che comanda.
-
-### Le porte del progetto
-
-| Porta | Servizio | Dove gira |
-|---|---|---|
-| 8000 | backend FastAPI + frontend | Python, su Windows |
-| 8080 | llama.cpp (LLM) | container Docker |
-| 6333 | Qdrant (API REST) | container Docker |
-| 6334 | Qdrant (gRPC) | container Docker |
-
-## Note operative
-
-- **Cambiare modello di embedding** implica ricreare la collection: la
-  dimensione dei vettori e' fissata alla creazione (384 per e5-small, 1024 per
-  bge-m3). Vettori di dimensione diversa vengono rifiutati.
-- **I dati di Qdrant** stanno nel volume Docker `qdrant_dati`, non in una
-  cartella del progetto. Sopravvivono a `docker compose down` e ai riavvii; li
-  cancella solo `docker compose down -v`. Sono rigenerabili: per ripartire puliti
-  si cancella la collection e si rilancia `ingest.py`.
-
-  Perche' non una cartella: con `./qdrant_storage` montata da Windows dentro
-  OneDrive, Qdrant avvisava *"Unrecognized filesystem - cannot guarantee data
-  safety"*, e la collection da 10.000 documenti si e' corrotta (l'indice del campo
-  `cartelle` illeggibile: Qdrant andava in crash all'avvio, trascinando giu' anche
-  le altre collection). **Regola per l'appliance: il database su un disco locale
-  del sistema Linux, mai su cartelle sincronizzate o di rete.**
-- **La versione di Qdrant e' fissata** (`qdrant/qdrant:v1.19.1`), non `latest`:
-  un riavvio non deve poter cambiare versione da solo. Si aggiorna di proposito,
-  dopo averla provata.
-- **Reindicizzare un file e' sicuro**: prima di inserire i nuovi chunk, `ingest.py`
-  cancella tutti quelli esistenti con la stessa `fonte` (c'e' un indice su quel
-  campo). Niente duplicati e niente chunk orfani, anche se il documento si
-  accorcia o cambia il modo di spezzarlo. Gli ID restano deterministici (uuid5
-  su `nomefile:indice`).
-
-## Cambiare i modelli
-
-I tre modelli si sostituiscono in tre modi diversi, con vincoli diversi.
-
-### 1. Embedding (bi-encoder) - il piu' invasivo
-
-Nel `.env`:
-
-```
-MODELLO_EMBEDDING=BAAI/bge-m3
-```
-
-poi:
-
-```powershell
-python ingestion\scarica_modelli.py   # con internet, una volta
-python ingestion\ingest.py            # reindicizza TUTTO
-```
-
-Due cose si adattano da sole:
-
-- i **prefissi**: i modelli E5 vogliono "query: " e "passage: ", bge-m3 e gli
-  altri no. La tabella sta in `PREFISSI` dentro `search.py`;
-- il **nome della collection**, che deriva dal modello (`doc_bge_m3`), cosi'
-  indici con embedding diversi convivono e si possono confrontare.
-
-Vincolo: la dimensione dei vettori e' fissata alla creazione della collection.
-Se provi a scrivere vettori di dimensione diversa in una collection esistente,
-`ingest.py` se ne accorge e ti dice cosa fare, invece di fallire con un errore
-oscuro di Qdrant.
-
-Costo: reindicizzare tutto l'archivio del cliente.
-
-### 2. Reranker (cross-encoder) - facile, ma va ritarata la soglia
-
-Nel `.env`:
-
-```
-MODELLO_RERANKER=jinaai/jina-reranker-v2-base-multilingual
-```
-
-poi `python ingestion\scarica_modelli.py` (con internet, una volta).
-
-Nessuna reindicizzazione: il reranker non tocca il database, legge il testo dal
-payload. **Ma va ritarata `SOGLIA_RILEVANZA`**: reranker diversi usano scale di
-punteggio diverse, e una soglia sbagliata o blocca risposte legittime o lascia
-passare rumore. Usa `search.py` su domande a risposta nota per trovare il valore.
-
-### 3. LLM - scarica il GGUF e cambia il docker-compose
-
-1. Scarica il file (esempio con Qwen3-30B-A3B):
-
-```powershell
-python -c "from huggingface_hub import hf_hub_download; hf_hub_download(repo_id='unsloth/Qwen3-30B-A3B-GGUF', filename='Qwen3-30B-A3B-Q4_K_M.gguf', local_dir='C:/Users/mocha/dev/models')"
-```
-
-2. In `docker-compose.yml`, sostituisci il nome del file nella riga `-m /models/...`
-3. Riavvia: `docker compose up -d llm`, poi segui con `docker compose logs -f llm`
-
-Prima di adottarlo, controlla licenza e architettura:
-
-```powershell
-python ingestion\ispeziona_gguf.py "C:/Users/mocha/dev/models/nuovo.gguf"
-```
-
-**Quanta memoria serve**: peso del file + KV cache (dipende da `-c` e dal numero
-di slot paralleli).
-
-**Quanto andra' veloce**: per i modelli DENSI vale
-
-    token/s  ~  banda di memoria / dimensione del modello
-
-Per i **MoE** il divisore sono i parametri ATTIVI, non quelli totali. Un
-Qwen3-30B-A3B occupa ~17 GB ma ne attiva ~3B per token: genera alla velocita' di
-un modello da 3B con la qualita' di uno da 30B. E' il motivo per cui i MoE sono
-particolarmente interessanti su hardware con poca banda di memoria (Mac, CPU).
-
-Fuori portata: **Kimi K3** (2,8T parametri, 1,56 TB di pesi) richiede un cluster
-con ~1,6 TB di memoria aggregata. In un MoE ogni esperto deve comunque risiedere
-da qualche parte: la sparsita' accelera l'inferenza, non riduce la memoria.
-
-## Note sui modelli
-
-- `bge-reranker-base` **non** e' multilingua (inglese/cinese): su italiano
-  produce ranking sostanzialmente casuali. Serve `bge-reranker-v2-m3`.
-  Sintomo diagnostico: score tutti ammassati vicino a zero.
-- La soglia `SOGLIA_RILEVANZA = 0.1` e' tarata su questi documenti di test
-  (chunk corretto ~0.84, tutti gli altri sotto 0.01). Va ritarata sui dati
-  reali di ogni cliente.
-
-## Funzionamento offline (air-gapped)
-
-**Nessuno script contatta internet, a parte `scarica_modelli.py`.**
-
-### Come funziona
-
-I modelli si caricano da una **cartella locale**, mai per nome:
-
-```python
-SentenceTransformer("intfloat/multilingual-e5-small")
-    # un NOME: la libreria lo risolve su HuggingFace -> rete
-
-SentenceTransformer("C:/Users/mocha/dev/models/intfloat--multilingual-e5-small")
-    # una CARTELLA: la libreria legge i file e basta -> nessuna rete
-```
-
-Il meccanismo sta in `ingestion/modelli.py`:
-
-- `percorso_modello(nome)` trasforma il nome del `.env` nella cartella locale
-  (il `/` diventa `--`). Se la cartella non c'e' **si ferma** con un messaggio che
-  indica di lanciare `scarica_modelli.py`, invece di tentare il download;
-- imposta per default `HF_HUB_OFFLINE=1` e `TRANSFORMERS_OFFLINE=1`, come seconda
-  barriera. Deve essere importato **prima** di `sentence_transformers`, perche'
-  quelle variabili vengono lette al momento dell'import.
-
-Tutti i modelli stanno in `CARTELLA_MODELLI` (nel `.env`):
-
-```
-C:\Users\mocha\dev\models\
-  intfloat--multilingual-e5-small\       embedding      ~470 MB
-  BAAI--bge-reranker-v2-m3\              reranker       ~2,1 GB
-  Qwen3-4B-Instruct-2507-Q4_K_M.gguf     LLM            ~2,3 GB
-```
-
-La cartella e' autosufficiente: si puo' preparare su una macchina connessa e
-copiare con una chiavetta su quella del cliente.
-
-### Aggiungere o cambiare un modello
-
-1. cambia il nome nel `.env`
-2. `python ingestion\scarica_modelli.py` (con internet)
-3. riavvia cio' che lo usa
-
-`scarica_modelli.py` salta i modelli gia' presenti, quindi rilanciarlo e' innocuo.
-
-### Verificato
-
-Pipeline completa (`rag.py`) eseguita con:
-
-- **nessuna** variabile offline impostata nel terminale;
-- la cache di HuggingFace (`HF_HOME`) puntata su una **cartella vuota**;
-- `socket.connect` e `socket.create_connection` intercettati per registrare ogni
-  connessione TCP.
-
-Risultato: risposta corretta, **6 connessioni tutte verso localhost / ::1**,
-nessuna destinazione esterna, **zero file** scritti nella cache di HuggingFace.
-Quindi il sistema non dipende ne' dalla rete ne' dalla cache di HuggingFace.
-
-Il backend lo conferma all'avvio: `modalita' offline: SI`.
-
-### Attenzione: questa macchina di sviluppo NON e' air-gapped
-
-Il progetto sta dentro OneDrive, quindi `data\` (i documenti) viene
-sincronizzato sui server Microsoft. L'indice di Qdrant (i vettori **e il testo
-integrale di ogni chunk**) ora sta nel volume Docker, fuori da OneDrive; la vecchia
-cartella `qdrant_storage\` pero' esiste ancora con il suo contenuto, finche' non
-viene cancellata.
-
-Irrilevante sui documenti finti di test. Ma prima di indicizzare documenti reali
-di un cliente o dati personali, spostare il progetto fuori da OneDrive: caricarli
-sul cloud contraddice esattamente cio' che il prodotto promette.
-Sull'appliance (Linux, senza OneDrive) il problema non si pone.
-
-## Difese contro le allucinazioni
-
-Sono due, indipendenti:
-
-1. **Soglia di rilevanza** (`rag.py`): se nessun chunk supera `SOGLIA_RILEVANZA`
-   l'LLM non viene interrogato affatto. Garanzia strutturale.
-2. **Regole nel system prompt**: il modello deve dichiarare quando un dato non
-   c'e'. Verificato aggirando la soglia a mano: su "quanto costa il QE-700"
-   (prodotto inesistente) risponde che non e' nei documenti invece di stimarlo.
-
-Margine osservato sul caso limite: chunk del listino contro domanda sul QE-500
-(esistente) -> rerank 0.5988; stessa domanda sul QE-700 (inesistente) -> 0.0894.
-Il cross-encoder distingue un codice prodotto presente da uno assente, ma il
-margine dalla soglia (0.1) e' di appena 0.006: e' il motivo per cui la seconda
-difesa serve davvero.
-
-## Da fare
-
-- [ ] OCR per PDF scansionati (Docling / Surya)
-- [ ] Chunking per sezioni (titoli di Word, pagine) invece che per dimensione
-- [ ] Domande di aggregazione ("tutti i clienti"): estrazione strutturata in una tabella SQL
-- [ ] Autenticazione e permessi sui documenti (bloccante prima di BACKEND_HOST=0.0.0.0)
+ver02 modifies [AnythingLLM](https://github.com/Mintplex-Labs/anything-llm) by
+Mintplex Labs, which is also MIT licensed. Its sources are not included in this
+repository: `ver02/scripts/00_prepara.sh` takes them as input and the upstream
+license stays in `app/LICENSE`. Embedding, reranking and language models are
+downloaded separately and are subject to their own licenses.
